@@ -122,6 +122,8 @@ export default function SettingsModal({ settings: s, onChange, onClose }: Props)
             <Row label={t('dailyTemplate')} desc={t('dailyTemplateDesc')}>
               <textarea className="input code" rows={6} value={s.dailyTemplate} onChange={(e) => set('dailyTemplate', e.target.value)} />
             </Row>
+            <Row label={t('inboxFolder')} desc={t('inboxFolderDesc')}><input className="input" value={s.inboxFolder} onChange={(e) => set('inboxFolder', e.target.value)} /></Row>
+            <Row label={t('captureShortcut')} desc={t('captureShortcutDesc')}><input className="input" value={s.captureShortcut} onChange={(e) => set('captureShortcut', e.target.value)} /></Row>
           </>}
 
           {tab === 'git' && <>
@@ -135,7 +137,8 @@ export default function SettingsModal({ settings: s, onChange, onClose }: Props)
             <table className="keys">
               <tbody>
                 {[
-                  ['Ctrl+O / Ctrl+P', t('key_quickOpen')], ['Ctrl+N', t('key_newNote')], ['Ctrl+Shift+D', t('key_today')],
+                  ['Ctrl+O / Ctrl+P', t('key_quickOpen')], ['Ctrl+N', t('key_newNote')], ['Ctrl+Shift+D', t('key_today')], ['Ctrl+Shift+N', t('key_scratch')],
+                  [s.captureShortcut || '—', t('key_capture')],
                   ['Ctrl+Shift+F', t('key_search')], ['Ctrl+F', t('key_find')], ['Ctrl+S', t('key_save')],
                   ['Ctrl+E', t('key_toggleMode')], ['Ctrl+W', t('key_closeTab')], ['Ctrl+Tab / Ctrl+Shift+Tab', t('key_switchTab')],
                   ['Ctrl+Shift+T', t('key_reopenTab')], ['Ctrl+\\', t('key_sidebar')], ['Ctrl+Shift+G', t('key_gitSync')],

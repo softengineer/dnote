@@ -11,6 +11,8 @@ A lightweight Markdown notes / journal app (Electron + Vite + React) that keeps 
 - **Tabs**: click replaces the current tab, Ctrl/middle-click opens a new tab; drag to reorder, context menu, Ctrl+Shift+T reopens closed tabs, session restored automatically
 - **Markdown**: CodeMirror 6 editor (syntax highlighting in code blocks, `[[` autocompletion, pasted/dropped images saved to the attachments folder automatically); edit / split (synced scrolling) / reading views; supports `[[wikilink]]`, `![[image]]`, task lists (checkable directly in reading view), tables, frontmatter
 - **Journal**: Ctrl+Shift+D opens today's journal entry, browse entries in the calendar panel, configurable file name format and template
+- **Tags**: tag notes with `#tag` in the body or `tags: [a, b]` in the frontmatter (`/` nests, e.g. `#work/meeting`); browse by tag in the Tags panel, click a tag in reading view to jump there, `#` autocompletes existing tags
+- **Scratch notes**: Ctrl+Shift+N (or the global shortcut, default Ctrl+Alt+N, which works while DNotes is in the background) creates a timestamped note in the scratch folder (`草稿/` by default); the Scratch panel lists them, and each one can be discarded or converted into a note (choose location/title, add tags). Scratch notes left empty are discarded on close
 - **Search**: full-text + file name search, with case-sensitive / regex options; Ctrl+O fuzzy quick open / create
 - **Git**: init, set remote, commit, pull (rebase + autostash), push, one-click sync, scheduled auto-sync, auto-pull on open, commit history and file version history; clone a remote repository directly as a vault. Sync conflicts are resolved automatically (Markdown/text files are union-merged; anything still conflicting keeps the remote version and saves the local one as a conflict copy)
 - **Languages**: UI available in Simplified Chinese (default) and English; switch instantly in Settings → Appearance → Interface language
@@ -46,6 +48,9 @@ sudo chown root:root node_modules/electron/dist/chrome-sandbox && sudo chmod 475
 dnote <filename> [--vault <path>]             # show a note: matched by file name, ignoring directories, .md optional; all matches are shown
 dnote --search <keyword> [--vault <path>]     # search the vault (case-insensitive), output as path:line: content
 dnote <filename> --search <keyword>           # search only within the matching notes
+dnote --tags                                  # list all tags with note counts
+dnote --tag <tag>                             # list notes with the tag (including child tags such as tag/sub)
+dnote --capture [text...]                     # add a scratch note; reads stdin when no text is given (echo "idea" | dnote -c)
 ```
 
 Without `--vault`, it uses the known vault containing the current directory, otherwise the vault DNotes last opened (read from the app's `config.json`, e.g. `~/.config/dnotes/config.json`). If there is no exact file name match, it falls back to substring matching.

@@ -1,5 +1,5 @@
 // DNotes — Electron 主进程
-const { app, BrowserWindow, ipcMain, dialog, shell, protocol, net, Menu, nativeTheme, session } = require('electron')
+const { app, BrowserWindow, ipcMain, dialog, shell, protocol, net, Menu, nativeTheme, session, globalShortcut } = require('electron')
 const path = require('node:path')
 const fs = require('node:fs/promises')
 const fss = require('node:fs')
@@ -55,6 +55,8 @@ function importShellEnv() {
 importShellEnv()
 
 process.env.GIT_TERMINAL_PROMPT = '0' // 不允许 git 卡在交互式密码输入
+// Wayland 下全局快捷键需走 xdg-desktop-portal
+if (process.platform === 'linux') app.commandLine.appendSwitch('enable-features', 'GlobalShortcutsPortal')
 
 protocol.registerSchemesAsPrivileged([
   { scheme: 'dnote', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } },
@@ -250,6 +252,119 @@ async function uniquePath(abs) {
   }
 }
 
+// ---------------------------------------------------------------- 标签
+// 规则与 src/lib/tags.ts、cli/main.go 保持一致：frontmatter 的 tags/tag + 正文 #标签（跳过代码块、行内代码、纯数字）
+const TAG_PREFIX = /[\s,.;:!?，。、；：！？（【「『"'*>]/
+const TAG_BODY = /^[\p{L}\p{N}_/-]+/u
+const FM_RE = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/
+const cleanTag = (s) => s.trim().replace(/^["']|["']$/g, '').replace(/^#/, '').replace(/^\/+|\/+$/g, '')
+const isValidTag = (t) => !!t && !/^[\d/]+$/.test(t)
+
+function extractTags(text) {
+  const out = []
+  const m = text.match(FM_RE)
+  if (m) {
+    const lines = m[1].split(/\r?\n/)
+    for (let i = 0; i < lines.length; i++) {
+      const t = lines[i].match(/^tags?\s*:\s*(.*)$/i)
+      if (!t) continue
+      const v = t[1].trim()
+      if (v) out.push(...v.replace(/^\[|\]$/g, '').split(/[,，\s]+/))
+      else while (i + 1 < lines.length && /^\s*-\s+/.test(lines[i + 1])) out.push(lines[++i].replace(/^\s*-\s+/, ''))
+    }
+  }
+  const tags = out.map(cleanTag).filter(isValidTag)
+  let fence = ''
+  for (const line of (m ? text.slice(m[0].length) : text).split(/\r?\n/)) {
+    const f = line.match(/^\s*(`{3,}|~{3,})/)
+    if (f) { if (!fence) fence = f[1][0]; else if (f[1][0] === fence) fence = ''; continue }
+    if (fence) continue
+    const s = line.replace(/`[^`]*`/g, ' ')
+    for (let i = s.indexOf('#'); i >= 0; i = s.indexOf('#', i + 1)) {
+      if (i > 0 && !TAG_PREFIX.test(s[i - 1])) continue
+      const b = s.slice(i + 1).match(TAG_BODY)
+      const t = b && cleanTag(b[0])
+      if (t && isValidTag(t)) tags.push(t)
+    }
+  }
+  return [...new Set(tags)]
+}
+
+/** 标签 -> 文件列表。按 mtime 缓存每个文件的解析结果，只重新解析变化过的文件；大小写不同的标签合并（显示首次出现的写法） */
+const tagCache = new Map() // abs -> { mtime, tags }
+async function tagIndex(root) {
+  const index = {}
+  const canon = new Map()
+  const seen = new Set()
+  for await (const abs of walkMarkdown(root)) {
+    seen.add(abs)
+    let st
+    try { st = await fs.stat(abs) } catch { continue }
+    let c = tagCache.get(abs)
+    if (!c || c.mtime !== st.mtimeMs) {
+      let text
+      try { text = await fs.readFile(abs, 'utf8') } catch { continue }
+      c = { mtime: st.mtimeMs, tags: extractTags(text) }
+      tagCache.set(abs, c)
+    }
+    const rel = toRel(root, abs)
+    for (const t of c.tags) {
+      const k = t.toLowerCase()
+      if (!canon.has(k)) canon.set(k, t)
+      const list = (index[canon.get(k)] ??= [])
+      if (!list.includes(rel)) list.push(rel)
+    }
+  }
+  for (const k of tagCache.keys()) if (k.startsWith(root + path.sep) && !seen.has(k)) tagCache.delete(k)
+  return index
+}
+
+// ---------------------------------------------------------------- 草稿（收件箱）
+/** 草稿目录下的 md 文件（不递归），按修改时间倒序，附第一行预览 */
+async function inboxList(root, folder) {
+  const dir = resolveIn(root, folder)
+  let entries = []
+  try { entries = await fs.readdir(dir, { withFileTypes: true }) } catch { return [] }
+  const out = []
+  for (const ent of entries) {
+    if (!ent.isFile() || !MD_EXT.test(ent.name)) continue
+    const abs = path.join(dir, ent.name)
+    try {
+      const [st, text] = await Promise.all([fs.stat(abs), fs.readFile(abs, 'utf8')])
+      const body = text.replace(FM_RE, '')
+      const first = body.split(/\r?\n/).map((l) => l.replace(/^#+\s*/, '').trim()).find(Boolean) ?? ''
+      out.push({ path: toRel(root, abs), mtime: st.mtimeMs, preview: first.slice(0, 120) })
+    } catch { /* 读取失败跳过 */ }
+  }
+  return out.sort((a, b) => b.mtime - a.mtime)
+}
+
+// 全局快速记录快捷键：呼出窗口并让渲染进程新建一条草稿
+const DEFAULT_CAPTURE_KEY = 'CommandOrControl+Alt+N'
+let captureKey = null
+function registerCaptureShortcut() {
+  const key = (config.settings?.captureShortcut ?? DEFAULT_CAPTURE_KEY).trim()
+  if (key === captureKey) return true
+  if (captureKey) globalShortcut.unregister(captureKey)
+  captureKey = null
+  if (!key) return true
+  try {
+    if (globalShortcut.register(key, quickCapture)) { captureKey = key; return true }
+  } catch { /* 快捷键格式无效 */ }
+  return false
+}
+function quickCapture() {
+  const focused = BrowserWindow.getFocusedWindow()
+  const states = [...windows.values()].filter((s) => s.root && !s.win.isDestroyed())
+  const s = states.find((x) => x.win === focused) ?? states.at(-1)
+  const win = s?.win ?? BrowserWindow.getAllWindows().at(-1)
+  if (!win) return
+  if (win.isMinimized()) win.restore()
+  win.show()
+  win.focus()
+  if (s) win.webContents.send('capture:new')
+}
+
 // ---------------------------------------------------------------- Git
 function git(root) { return simpleGit({ baseDir: root, maxConcurrentProcesses: 1, timeout: { block: 60_000 } }) }
 
@@ -439,7 +554,7 @@ function registerIpc() {
     s.pendingVault = null
     return { settings: config.settings, vaults: config.vaults, vault: v && fss.existsSync(v) ? v : null, platform: process.platform }
   })
-  handle('settings:save', (_e, settings) => { config.settings = settings; saveConfig() })
+  handle('settings:save', (_e, settings) => { config.settings = settings; saveConfig(); return registerCaptureShortcut() })
   handle('session:get', (_e, vault) => config.sessions[vault] ?? null)
   handle('session:save', (_e, vault, sess) => { config.sessions[vault] = sess; saveConfig() })
   handle('fonts:list', async () => {
@@ -528,6 +643,8 @@ function registerIpc() {
     try { await shell.trashItem(abs) } catch { await fs.rm(abs, { recursive: true, force: true }) }
   })
   handle('search:run', (e, query, opts) => search(rootOf(e), query, opts))
+  handle('tags:index', (e) => tagIndex(rootOf(e)))
+  handle('inbox:list', (e, folder) => inboxList(rootOf(e), folder))
 
   // --- git
   for (const [name, fn] of Object.entries(gitOps)) handle('git:' + name, (e, ...args) => fn(rootOf(e), ...args))
@@ -551,6 +668,7 @@ app.whenReady().then(() => {
     })
   }
   registerIpc()
+  registerCaptureShortcut()
   // 仅保留基础菜单（macOS 需要 Edit 菜单才能复制粘贴），去掉默认的缩放快捷键，交给应用自己处理字号
   Menu.setApplicationMenu(process.platform === 'darwin'
     ? Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }, { role: 'windowMenu' }])
@@ -559,4 +677,5 @@ app.whenReady().then(() => {
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow() })
 })
 
+app.on('will-quit', () => globalShortcut.unregisterAll())
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit() })

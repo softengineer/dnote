@@ -34,6 +34,8 @@ contextBridge.exposeInMainWorld('api', {
   rename: (from, to) => call('fs:rename', from, to),
   trash: (rel) => call('fs:trash', rel),
   search: (q, opts) => call('search:run', q, opts),
+  tags: () => call('tags:index'),
+  inboxList: (folder) => call('inbox:list', folder),
 
   git: {
     status: () => call('git:status'),
@@ -52,5 +54,10 @@ contextBridge.exposeInMainWorld('api', {
     const h = (_e, paths) => cb(paths)
     ipcRenderer.on('vault:changed', h)
     return () => ipcRenderer.removeListener('vault:changed', h)
+  },
+  onCapture: (cb) => {
+    const h = () => cb()
+    ipcRenderer.on('capture:new', h)
+    return () => ipcRenderer.removeListener('capture:new', h)
   },
 })

@@ -31,6 +31,8 @@ export const DEFAULT_SETTINGS: Settings = {
   dailyFolder: '日记',
   dailyFormat: 'YYYY-MM-DD',
   dailyTemplate: '# {{date:YYYY年M月D日 ddd}}\n\n',
+  inboxFolder: '草稿',
+  captureShortcut: 'CommandOrControl+Alt+N',
   newNoteFolder: '',
   attachmentFolder: 'attachments',
   gitAutoSyncMinutes: 0,

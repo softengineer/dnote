@@ -49,3 +49,11 @@
 .hljs-emphasis { font-style: italic; }
 .hljs-strong { font-weight: bold; }
 .markdown-body mark { background: color-mix(in srgb, #facc15 45%, transparent); color: inherit; padding: 0 2px; border-radius: 2px; }
+
+/* 标签 */
+.markdown-body a.tag {
+  display: inline-block; padding: 0 0.5em; border-radius: 1em; font-size: 0.88em; line-height: 1.6;
+  background: var(--selection); color: var(--accent); text-decoration: none;
+}
+.markdown-body a.tag:hover { filter: brightness(1.1); text-decoration: none; }
+.markdown-body .note-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 0.6em; }

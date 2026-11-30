@@ -2,6 +2,7 @@ import MarkdownItCtor from 'markdown-it'
 import type { MarkdownIt, StateInline } from 'markdown-it'
 import hljs from 'highlight.js/lib/common'
 import DOMPurify from 'dompurify'
+import { TAG_BODY, TAG_PREFIX, cleanTag, frontmatterTags, isValidTag } from './tags'
 
 const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!)
 
@@ -95,6 +96,23 @@ function highlightMark(md: MarkdownIt) {
   })
 }
 
+/** #标签 -> <a class="tag" data-tag> */
+function hashtags(md: MarkdownIt) {
+  md.inline.ruler.before('emphasis', 'hashtag', (state: StateInline, silent: boolean) => {
+    const pos = state.pos
+    if (state.src.charCodeAt(pos) !== 0x23 /* # */) return false
+    if (pos > 0 && !TAG_PREFIX.test(state.src[pos - 1])) return false
+    const m = state.src.slice(pos + 1, state.posMax).match(TAG_BODY)
+    const tag = m && cleanTag(m[0])
+    if (!m || !tag || !isValidTag(tag)) return false
+    if (!silent) state.push('hashtag', '', 0).meta = { tag }
+    state.pos = pos + 1 + m[0].length
+    return true
+  })
+  md.renderer.rules.hashtag = (tokens, idx) => tagChip((tokens[idx].meta as { tag: string }).tag)
+}
+const tagChip = (tag: string) => `<a class="tag" data-tag="${escapeHtml(tag)}" href="#">#${escapeHtml(tag)}</a>`
+
 export const slug = (s: string) => s.trim().toLowerCase().replace(/[\s]+/g, '-').replace(/[^\p{L}\p{N}_-]/gu, '')
 
 const md: MarkdownIt = new MarkdownItCtor({
@@ -109,7 +127,7 @@ const md: MarkdownIt = new MarkdownItCtor({
     return `<pre class="hljs"><code>${escapeHtml(code)}</code></pre>`
   },
 })
-md.use(wikilinks).use(highlightMark).use(taskLists).use(sourceLines).use(headingIds)
+md.use(wikilinks).use(hashtags).use(highlightMark).use(taskLists).use(sourceLines).use(headingIds)
 
 /** 去掉 YAML frontmatter，渲染成 <pre class="frontmatter"> */
 function splitFrontmatter(src: string) {
@@ -124,8 +142,11 @@ export function renderMarkdown(src: string) {
   const tokens = md.parse(body, env)
   if (offset) for (const t of tokens) if (t.map) { t.map[0] += offset; t.map[1] += offset; if (t.attrGet('data-line') != null) t.attrSet('data-line', String(t.map[0])) }
   let html = md.renderer.render(tokens, md.options, env)
-  if (fm) html = `<pre class="frontmatter">${escapeHtml(fm)}</pre>` + html
-  return DOMPurify.sanitize(html, { ADD_ATTR: ['data-wikilink', 'data-wikiembed', 'data-line', 'target'], ADD_URI_SAFE_ATTR: ['src'], ALLOWED_URI_REGEXP: /^(?:(?:https?|mailto|dnote|data):|[^a-z]|[a-z+.-]+(?:[^a-z+.\-:]|$))/i })
+  if (fm) {
+    const tags = frontmatterTags(fm)
+    html = (tags.length ? `<div class="note-tags">${tags.map(tagChip).join('')}</div>` : '') + `<pre class="frontmatter">${escapeHtml(fm)}</pre>` + html
+  }
+  return DOMPurify.sanitize(html, { ADD_ATTR: ['data-wikilink', 'data-wikiembed', 'data-tag', 'data-line', 'target'], ADD_URI_SAFE_ATTR: ['src'], ALLOWED_URI_REGEXP: /^(?:(?:https?|mailto|dnote|data):|[^a-z]|[a-z+.-]+(?:[^a-z+.\-:]|$))/i })
 }
 
 /** 统计字数：中日韩字符按字计，其余按词计 */

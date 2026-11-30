@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Files, Search, CalendarDays, GitBranch, Settings as SettingsIcon, FolderSync, ArrowUpDown, PanelLeft, ChevronsUpDown } from 'lucide-react'
-import type { GitStatus, Settings, TreeNode, VaultInfo, ViewMode } from './types'
+import { Files, Search, CalendarDays, GitBranch, Settings as SettingsIcon, FolderSync, ArrowUpDown, PanelLeft, ChevronsUpDown, Tags, Inbox } from 'lucide-react'
+import type { GitStatus, Settings, TagIndex, TreeNode, VaultInfo, ViewMode } from './types'
 import { DEFAULT_SETTINGS, applySettings, renderTemplate } from './lib/settings'
 import { formatDate } from './lib/date'
 import { basename, dirname, fileUrl, isImage, isMarkdown, join, relative, sanitizeName, stem } from './lib/paths'
@@ -13,6 +13,9 @@ import FileTree from './components/FileTree'
 import SearchPanel from './components/SearchPanel'
 import CalendarPanel from './components/CalendarPanel'
 import GitPanel from './components/GitPanel'
+import TagPanel from './components/TagPanel'
+import InboxPanel from './components/InboxPanel'
+import { addTags } from './lib/tags'
 import TabBar from './components/TabBar'
 import QuickSwitcher from './components/QuickSwitcher'
 import SettingsModal from './components/SettingsModal'
@@ -21,7 +24,7 @@ import { DialogHost, ToastHost, confirm, prompt, toast } from './components/Dial
 import { setLang, t } from './lib/i18n'
 const tr = t
 
-type SideView = 'files' | 'search' | 'calendar' | 'git'
+type SideView = 'files' | 'search' | 'calendar' | 'tags' | 'inbox' | 'git'
 interface Tab {
   id: string
   path: string
@@ -64,6 +67,9 @@ export default function App() {
   const [showSettings, setShowSettings] = useState(false)
   const [showSwitcher, setShowSwitcher] = useState(false)
   const [searchNonce, setSearchNonce] = useState(0)
+  const [tagIndex, setTagIndex] = useState<TagIndex>({})
+  const [tagFocus, setTagFocus] = useState<{ tag: string; nonce: number } | null>(null)
+  const [vaultNonce, setVaultNonce] = useState(0) // vault 内文件变化计数，供草稿面板刷新
 
   const [editorViews, setEditorViews] = useState<Record<string, EditorView>>({})
   const tabsRef = useRef(tabs)
@@ -75,6 +81,7 @@ export default function App() {
   const saveTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>())
   const closedStack = useRef<string[]>([])
   const gitBusyRef = useRef<string | null>(null)
+  const warnedKey = useRef<string | null>(null)
 
   const active = tabs.find((t) => t.id === activeId) ?? null
 
@@ -107,7 +114,12 @@ export default function App() {
   useEffect(() => {
     applySettings(settings)
     if (!ready) return
-    const t = setTimeout(() => window.api.saveSettings(settings), 300)
+    const t = setTimeout(async () => {
+      const ok = await window.api.saveSettings(settings)
+      // 全局快捷键注册失败（被占用或格式无效）时提示一次
+      if (!ok && warnedKey.current !== settings.captureShortcut) toast(tr('captureShortcutFailed', { key: settings.captureShortcut }), 'error')
+      warnedKey.current = ok ? null : settings.captureShortcut
+    }, 300)
     return () => clearTimeout(t)
   }, [settings, ready])
 
@@ -156,6 +168,13 @@ export default function App() {
     try { setTree(await window.api.tree()) } catch (e) { toast(errMsg(e), 'error') }
   }, [])
 
+  const refreshTags = useCallback(async () => {
+    try { setTagIndex(await window.api.tags()) } catch { /* 忽略 */ }
+  }, [])
+  const tagsRef = useRef<string[]>([])
+  tagsRef.current = useMemo(() => Object.keys(tagIndex).sort((a, b) => a.localeCompare(b, 'zh-CN')), [tagIndex])
+  const getTags = useCallback(() => tagsRef.current, [])
+
   const refreshGit = useCallback(async () => {
     try { setGit(await window.api.git.status()) } catch { setGit({ isRepo: false }) }
   }, [])
@@ -170,6 +189,7 @@ export default function App() {
       setActiveId(null)
       setVaults((vs) => [v, ...vs.filter((x) => x.path !== v.path)])
       setTree(await window.api.tree())
+      refreshTags()
       const st = await window.api.git.status().catch(() => ({ isRepo: false }) as GitStatus)
       setGit(st)
       const sess = await window.api.getSession(v.path)
@@ -215,10 +235,14 @@ export default function App() {
   useEffect(() => {
     if (!vault) return
     let gitTimer: ReturnType<typeof setTimeout>
+    let tagTimer: ReturnType<typeof setTimeout>
     return window.api.onVaultChanged(async (paths) => {
       refreshTree()
+      setVaultNonce((n) => n + 1)
       clearTimeout(gitTimer)
       gitTimer = setTimeout(refreshGit, 800)
+      clearTimeout(tagTimer)
+      tagTimer = setTimeout(refreshTags, 500)
       const changed = new Set(paths)
       for (const tab of tabsRef.current) {
         if (tab.kind !== 'md' || !changed.has(tab.path)) continue
@@ -229,7 +253,7 @@ export default function App() {
         setTabs((ts) => ts.map((t) => (t.id === tab.id ? { ...t, content: text, saved: text, version: t.version + 1 } : t)))
       }
     })
-  }, [vault, refreshTree, refreshGit])
+  }, [vault, refreshTree, refreshGit, refreshTags])
 
   // ------------------------------------------------------------ 标签页
   async function loadTab(path: string, mode?: ViewMode): Promise<Tab> {
@@ -266,7 +290,7 @@ export default function App() {
     saveTimers.current.set(id, setTimeout(() => saveTab(id), 1000))
   }
 
-  async function openFile(path: string, opts: { newTab?: boolean; line?: number } = {}) {
+  async function openFile(path: string, opts: { newTab?: boolean; line?: number; mode?: ViewMode } = {}) {
     if (!isMarkdown(path) && !isImage(path)) return void window.api.openPath(path)
     const existing = tabsRef.current.find((t) => t.path === path && t.kind !== 'history')
     if (existing) {
@@ -277,7 +301,7 @@ export default function App() {
     let tab: Tab
     // 沿用当前标签的查看/编辑模式
     const curMd = tabsRef.current.find((t) => t.id === activeRef.current && t.kind === 'md')
-    try { tab = await loadTab(path, curMd?.mode) } catch (e) { return toast(t('openFailed', { err: errMsg(e) }), 'error') }
+    try { tab = await loadTab(path, opts.mode ?? curMd?.mode) } catch (e) { return toast(t('openFailed', { err: errMsg(e) }), 'error') }
     if (opts.line) { tab.jump = { line: opts.line, nonce: Date.now() }; if (tab.mode === 'preview') tab.mode = 'edit' }
     const cur = tabsRef.current.find((t) => t.id === activeRef.current)
     if (!opts.newTab && cur) {
@@ -303,6 +327,10 @@ export default function App() {
     const next = ts.filter((t) => t.id !== id)
     setTabs(next)
     if (activeRef.current === id) setActiveId(next[Math.min(i, next.length - 1)]?.id ?? null)
+    // 关闭时仍是空白的草稿直接丢弃
+    if (ts[i].kind === 'md' && isScratch(ts[i].path) && !ts[i].content.trim() && !next.some((t) => t.path === ts[i].path)) {
+      window.api.trash(ts[i].path).then(refreshTree).catch(() => {})
+    }
   }
 
   async function tabContext(id: string) {
@@ -387,14 +415,19 @@ export default function App() {
       const final = await window.api.rename(from, to)
       applyRename(from, final)
       await refreshTree()
+      return final
     } catch (e) { toast(errMsg(e), 'error') }
   }
 
   async function remove(node: TreeNode) {
     if (!(await confirm(t('delete'), t('confirmTrash', { path: node.path }), true))) return
+    await removePath(node.path)
+  }
+
+  async function removePath(path: string) {
     try {
-      await window.api.trash(node.path)
-      const gone = tabsRef.current.filter((t) => t.path === node.path || t.path.startsWith(node.path + '/'))
+      await window.api.trash(path)
+      const gone = tabsRef.current.filter((t) => t.path === path || t.path.startsWith(path + '/'))
       if (gone.length) {
         const next = tabsRef.current.filter((t) => !gone.includes(t))
         setTabs(next)
@@ -402,6 +435,46 @@ export default function App() {
       }
       await refreshTree()
     } catch (e) { toast(errMsg(e), 'error') }
+  }
+
+  // ------------------------------------------------------------ 草稿
+  const isScratch = (p: string) => {
+    const f = settingsRef.current.inboxFolder.replace(/^\/+|\/+$/g, '')
+    return dirname(p) === f
+  }
+
+  async function newScratch() {
+    try {
+      const rel = await window.api.create(join(settingsRef.current.inboxFolder, formatDate(new Date(), 'YYYY-MM-DD HHmmss') + '.md'), '')
+      await refreshTree()
+      await openFile(rel, { newTab: true, mode: 'edit', line: 1 })
+    } catch (e) { toast(errMsg(e), 'error') }
+  }
+
+  /** 草稿转为文章：选位置/标题，可加标签，然后移动过去 */
+  async function promoteScratch(path: string) {
+    const open = tabsRef.current.find((x) => x.path === path && x.kind === 'md')
+    if (open) await saveTab(open.id)
+    let text: string
+    try { text = await window.api.read(path) } catch (e) { return toast(errMsg(e), 'error') }
+    const first = text.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, '').split('\n').map((l) => l.replace(/^#+\s*/, '').trim()).find(Boolean)
+    const def = join(settingsRef.current.newNoteFolder, sanitizeName((first ?? stem(path)).slice(0, 60)))
+    const target = await prompt(t('promoteTitle'), def, t('promotePh'))
+    if (!target) return
+    const to = target.split('/').map((x) => sanitizeName(x.trim())).filter(Boolean).join('/').replace(/\.md$/i, '') + '.md'
+    const tagStr = await prompt(t('promoteTags'), '', t('promoteTagsPh'))
+    const tags = (tagStr ?? '').split(/[\s,，]+/).map((x) => x.replace(/^#/, '')).filter(Boolean)
+    const final = await move(path, to)
+    if (!final) return
+    if (tags.length) {
+      const next = addTags(text, tags)
+      try {
+        await window.api.write(final, next)
+        setTabs((ts) => ts.map((x) => (x.path === final && x.kind === 'md' ? { ...x, content: next, saved: next, version: x.version + 1 } : x)))
+      } catch (e) { toast(errMsg(e), 'error') }
+    }
+    await openFile(final)
+    toast(t('promoted', { path: final }))
   }
 
   async function treeContext(node: TreeNode | null) {
@@ -513,6 +586,13 @@ export default function App() {
     return () => clearInterval(t)
   }, [settings.gitAutoSyncMinutes, vault, git?.isRepo, runGit])
 
+  // 全局快速记录（主进程快捷键触发）
+  useEffect(() => {
+    if (!vault) return
+    return window.api.onCapture(() => newScratch())
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [vault])
+
   // ------------------------------------------------------------ 快捷键
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -526,6 +606,7 @@ export default function App() {
       else if ((k === 'o' || k === 'p') && !e.shiftKey) run(() => setShowSwitcher(true))
       else if (k === 'n' && !e.shiftKey) run(() => createNote())
       else if (k === 'd' && e.shiftKey) run(() => openDaily(new Date()))
+      else if (k === 'n' && e.shiftKey) run(() => newScratch())
       else if (k === 'f' && e.shiftKey) run(() => { setSide('search'); setSideHidden(false); setSearchNonce((n) => n + 1) })
       else if (k === 'g' && e.shiftKey) run(() => runGit('sync'))
       else if (k === 'e' && !e.shiftKey) run(() => cur?.kind === 'md' && updateTab(cur.id, { mode: cur.mode === 'preview' ? 'edit' : 'preview' }))
@@ -637,6 +718,7 @@ export default function App() {
   }
 
   const activeMd = active?.kind === 'md' ? active : null
+  const showTag = (tag: string) => { setSide('tags'); setSideHidden(false); setTagFocus({ tag, nonce: Date.now() }) }
   const words = activeMd ? wordCount(activeMd.content) : 0
 
   return (
@@ -645,6 +727,8 @@ export default function App() {
         {sideButton('files', Files, t('files'))}
         {sideButton('search', Search, t('search') + ' (Ctrl+Shift+F)')}
         {sideButton('calendar', CalendarDays, t('journal'))}
+        {sideButton('tags', Tags, t('tags'))}
+        {sideButton('inbox', Inbox, t('inbox') + ' (Ctrl+Shift+N)')}
         {sideButton('git', GitBranch, t('gitSync'))}
         <div className="spacer" />
         <button className="ribbon-btn" title={t('switchVault')} onClick={vaultMenu}><FolderSync size={19} /></button>
@@ -670,6 +754,11 @@ export default function App() {
           {side === 'calendar' && (
             <CalendarPanel tree={tree} dailyFolder={settings.dailyFolder} dailyFormat={settings.dailyFormat} activePath={active?.path ?? null}
               onOpenDay={openDaily} onOpen={(p) => openFile(p)} />
+          )}
+          {side === 'tags' && <TagPanel index={tagIndex} activePath={active?.path ?? null} focus={tagFocus} onOpen={(p, nt) => openFile(p, { newTab: nt })} />}
+          {side === 'inbox' && (
+            <InboxPanel folder={settings.inboxFolder} nonce={vaultNonce} activePath={active?.path ?? null}
+              onOpen={(p, nt) => openFile(p, { newTab: nt })} onNew={newScratch} onPromote={promoteScratch} onDiscard={removePath} />
           )}
           {side === 'git' && (
             <GitPanel status={git} busy={gitBusy} run={(op, m) => runGit(op, m)} setStatus={setGit}
@@ -709,7 +798,7 @@ ${t('switchVault')}`} onClick={vaultMenu}>
               {t.kind === 'history' && (
                 <div className="preview-scroll"><div className="history-banner">{tr('historyReadonly')}</div>
                   <Preview content={t.content} notePath={t.path} vaultRoot={vault.path} resolveLink={resolveLink}
-                    onOpen={(target, o) => openLink(t, target, o)} onToggleTask={() => {}} />
+                    onOpen={(target, o) => openLink(t, target, o)} onToggleTask={() => {}} onTag={showTag} />
                 </div>
               )}
               {t.kind === 'md' && (
@@ -724,6 +813,7 @@ ${t('switchVault')}`} onClick={vaultMenu}>
                         showLineNumbers={settings.showLineNumbers}
                         jump={t.jump}
                         getNoteNames={getNoteNames}
+                        getTags={getTags}
                         onChange={(text) => onEdit(t.id, text)}
                         onPasteFiles={(fs) => pasteFiles(t, fs)}
                         onScrollLine={t.mode === 'split' ? (line) => updateTab(t.id, { syncLine: line }) : undefined}
@@ -741,6 +831,7 @@ ${t('switchVault')}`} onClick={vaultMenu}>
                         resolveLink={resolveLink}
                         onOpen={(target, o) => openLink(t, target, o)}
                         onToggleTask={(line, c) => toggleTask(t, line, c)}
+                        onTag={showTag}
                         syncLine={t.mode === 'split' ? t.syncLine : undefined}
                         onDblClick={t.mode === 'preview' ? (line) => updateTab(t.id, { mode: 'edit', ...(line != null && { jump: { line: line + 1, nonce: Date.now() } }) }) : undefined}
                       />
@@ -757,6 +848,7 @@ ${t('switchVault')}`} onClick={vaultMenu}>
                 <button className="link-btn" onClick={() => createNote()}>{t('newNote')} <kbd>Ctrl+N</kbd></button>
                 <button className="link-btn" onClick={() => setShowSwitcher(true)}>{t('openFile')} <kbd>Ctrl+O</kbd></button>
                 <button className="link-btn" onClick={() => openDaily(new Date())}>{t('todayNote')} <kbd>Ctrl+Shift+D</kbd></button>
+                <button className="link-btn" onClick={newScratch}>{t('newScratch')} <kbd>Ctrl+Shift+N</kbd></button>
                 <button className="link-btn" onClick={() => { setSide('search'); setSideHidden(false); setSearchNonce((n) => n + 1) }}>{t('search')} <kbd>Ctrl+Shift+F</kbd></button>
               </div>
             </div>

@@ -3,6 +3,9 @@
 //	dnote <文件名> [--vault <路径>]            显示文件名匹配的笔记（忽略目录；多个匹配全部显示）
 //	dnote --search <关键词> [--vault <路径>]   在 vault 内搜索所有匹配行
 //	dnote <文件名> --search <关键词>           只在文件名匹配的笔记里搜索
+//	dnote --tags                               列出所有标签及文章数
+//	dnote --tag <标签>                         列出带该标签（含子标签）的笔记
+//	dnote --capture [文字...]                  新建一条草稿（无文字时读取标准输入）
 //
 // 未指定 --vault 时：当前目录位于某个已知 vault 内则用它，否则用 DNotes 最后打开的 vault。
 package main
@@ -10,12 +13,14 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 )
 
 // 与 electron/main.cjs 保持一致
@@ -26,11 +31,19 @@ const usage = `用法:
   dnote <文件名> [--vault <路径>]             显示笔记内容（按文件名匹配，忽略目录，.md 可省略）
   dnote --search <关键词> [--vault <路径>]    在 vault 中搜索（不区分大小写）
   dnote <文件名> --search <关键词>            只在匹配的笔记中搜索
+  dnote --tags                                列出所有标签及文章数
+  dnote --tag <标签>                          列出带该标签（含子标签，如 工作 包含 工作/会议）的笔记
+  dnote --capture [文字...]                   新建一条草稿到草稿目录；没有文字时读取标准输入
+                                              例：echo "临时想法" | dnote --capture
 
 未指定 --vault 时，优先使用当前目录所在的 vault，否则使用 DNotes 最后打开的 vault。
 `
 
-type options struct{ name, vault, search string }
+type options struct {
+	name, vault, search, tag string
+	tags, capture            bool
+	text                     []string
+}
 
 func main() {
 	opts, err := parseArgs(os.Args[1:])
@@ -42,9 +55,19 @@ func main() {
 	if err != nil {
 		fail(err)
 	}
+	if opts.capture {
+		capture(root, opts.text)
+		return
+	}
 	files, err := markdownFiles(root)
 	if err != nil {
 		fail(err)
+	}
+	if opts.tags || opts.tag != "" {
+		if !listTags(root, files, opts.tag, useColor()) {
+			os.Exit(1)
+		}
+		return
 	}
 	if opts.name != "" {
 		files = matchName(files, opts.name)
@@ -82,7 +105,11 @@ func parseArgs(args []string) (options, error) {
 		case "-h", "--help":
 			fmt.Print(usage)
 			os.Exit(0)
-		case "--vault", "-v", "--search", "-s":
+		case "--tags":
+			o.tags = true
+		case "--capture", "-c":
+			o.capture = true
+		case "--vault", "-v", "--search", "-s", "--tag", "-t":
 			if !hasVal {
 				if i+1 >= len(args) {
 					return o, fmt.Errorf("%s 需要一个参数", key)
@@ -90,9 +117,12 @@ func parseArgs(args []string) (options, error) {
 				i++
 				val = args[i]
 			}
-			if key == "--vault" || key == "-v" {
+			switch key {
+			case "--vault", "-v":
 				o.vault = val
-			} else {
+			case "--tag", "-t":
+				o.tag = val
+			default:
 				o.search = val
 			}
 		default:
@@ -101,6 +131,16 @@ func parseArgs(args []string) (options, error) {
 			}
 			pos = append(pos, a)
 		}
+	}
+	if o.capture {
+		o.text = pos
+		return o, nil
+	}
+	if o.tags || o.tag != "" {
+		if len(pos) > 0 || o.search != "" {
+			return o, fmt.Errorf("--tags / --tag 不能与文件名或 --search 同时使用")
+		}
+		return o, nil
 	}
 	if len(pos) > 1 {
 		return o, fmt.Errorf("只能指定一个文件名")
@@ -119,6 +159,9 @@ func parseArgs(args []string) (options, error) {
 type appConfig struct {
 	Vaults    []struct{ Path string } `json:"vaults"`
 	LastVault string                  `json:"lastVault"`
+	Settings  struct {
+		InboxFolder *string `json:"inboxFolder"`
+	} `json:"settings"`
 }
 
 // 读取 DNotes 的 config.json（开发版在 userData/dnotes，打包版可能在 userData/DNotes），取最近修改的那个
@@ -316,4 +359,203 @@ func search(root string, files []string, query string, color bool) bool {
 		}
 	}
 	return found
+}
+
+// ---------------------------------------------------------------- 标签
+// 规则与 electron/main.cjs、src/lib/tags.ts 保持一致：frontmatter 的 tags/tag + 正文 #标签（跳过代码块、行内代码、纯数字）
+
+const tagPrefixChars = ",.;:!?，。、；：！？（【「『\"'*>"
+
+var (
+	fmRe       = regexp.MustCompile(`^---\r?\n((?s).*?)\r?\n---(?:\r?\n|$)`)
+	fmTagKey   = regexp.MustCompile(`(?i)^tags?\s*:\s*(.*)$`)
+	fmListItem = regexp.MustCompile(`^\s*-\s+`)
+	fenceRe    = regexp.MustCompile("^\\s*(```+|~~~+)")
+	inlineCode = regexp.MustCompile("`[^`]*`")
+	tagBody    = regexp.MustCompile(`^[\p{L}\p{N}_/-]+`)
+	tagSplit   = regexp.MustCompile(`[,，\s]+`)
+	allDigits  = regexp.MustCompile(`^[\d/]+$`)
+)
+
+func cleanTag(s string) string {
+	s = strings.TrimSpace(s)
+	s = strings.Trim(s, `"'`)
+	s = strings.TrimPrefix(s, "#")
+	return strings.Trim(s, "/")
+}
+
+func validTag(t string) bool { return t != "" && !allDigits.MatchString(t) }
+
+func isTagPrefix(r rune) bool {
+	return r == ' ' || r == '\t' || r == '\n' || r == '\r' || r == '\f' || r == '\v' || r == '\u00a0' || r == '\u3000' || strings.ContainsRune(tagPrefixChars, r)
+}
+
+func extractTags(text string) []string {
+	var out []string
+	body := text
+	if m := fmRe.FindStringSubmatchIndex(text); m != nil {
+		lines := regexp.MustCompile(`\r?\n`).Split(text[m[2]:m[3]], -1)
+		for i := 0; i < len(lines); i++ {
+			km := fmTagKey.FindStringSubmatch(lines[i])
+			if km == nil {
+				continue
+			}
+			if v := strings.TrimSpace(km[1]); v != "" {
+				v = strings.TrimSuffix(strings.TrimPrefix(v, "["), "]")
+				out = append(out, tagSplit.Split(v, -1)...)
+			} else {
+				for i+1 < len(lines) && fmListItem.MatchString(lines[i+1]) {
+					i++
+					out = append(out, fmListItem.ReplaceAllString(lines[i], ""))
+				}
+			}
+		}
+		body = text[m[1]:]
+	}
+	fence := ""
+	for _, line := range strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n") {
+		if f := fenceRe.FindStringSubmatch(line); f != nil {
+			if fence == "" {
+				fence = f[1][:1]
+			} else if f[1][:1] == fence {
+				fence = ""
+			}
+			continue
+		}
+		if fence != "" {
+			continue
+		}
+		s := inlineCode.ReplaceAllString(line, " ")
+		var prev rune = -1
+		for i, r := range s {
+			if r == '#' && (prev == -1 || isTagPrefix(prev)) {
+				if b := tagBody.FindString(s[i+1:]); b != "" {
+					out = append(out, b)
+				}
+			}
+			prev = r
+		}
+	}
+	seen := map[string]bool{}
+	var tags []string
+	for _, t := range out {
+		t = cleanTag(t)
+		if validTag(t) && !seen[t] {
+			seen[t] = true
+			tags = append(tags, t)
+		}
+	}
+	return tags
+}
+
+// 无参数时列出全部标签；指定 filter 时列出带该标签（含子标签）的笔记。大小写不敏感
+func listTags(root string, files []string, filter string, color bool) bool {
+	type entry struct {
+		name  string
+		files map[string]bool
+	}
+	index := map[string]*entry{}
+	for _, f := range files {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			continue
+		}
+		for _, t := range extractTags(string(b)) {
+			k := strings.ToLower(t)
+			if index[k] == nil {
+				index[k] = &entry{name: t, files: map[string]bool{}}
+			}
+			index[k].files[f] = true
+		}
+	}
+	if filter == "" {
+		keys := make([]string, 0, len(index))
+		for k := range index {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			fmt.Printf("%s %s\n", paint(color, cPath, "#"+index[k].name), paint(color, cLine, fmt.Sprint(len(index[k].files))))
+		}
+		return len(keys) > 0
+	}
+	q := strings.ToLower(cleanTag(filter))
+	hit := map[string]bool{}
+	for k, e := range index {
+		if k == q || strings.HasPrefix(k, q+"/") {
+			for f := range e.files {
+				hit[f] = true
+			}
+		}
+	}
+	list := make([]string, 0, len(hit))
+	for f := range hit {
+		list = append(list, rel(root, f))
+	}
+	sort.Strings(list)
+	for _, f := range list {
+		fmt.Println(f)
+	}
+	if len(list) == 0 {
+		fmt.Fprintf(os.Stderr, "dnote: 没有带 #%s 标签的笔记\n", q)
+	}
+	return len(list) > 0
+}
+
+// ---------------------------------------------------------------- 草稿
+
+// 草稿目录：读 DNotes 设置里的 inboxFolder，默认“草稿”
+func inboxFolder() string {
+	if cfg, err := loadConfig(); err == nil && cfg.Settings.InboxFolder != nil {
+		return strings.Trim(*cfg.Settings.InboxFolder, "/")
+	}
+	return "草稿"
+}
+
+func capture(root string, words []string) {
+	text := strings.Join(words, " ")
+	if text == "" {
+		b, err := io.ReadAll(os.Stdin)
+		if err != nil {
+			fail(err)
+		}
+		text = string(b)
+	}
+	if strings.TrimSpace(text) == "" {
+		fail(fmt.Errorf("草稿内容为空"))
+	}
+	if !strings.HasSuffix(text, "\n") {
+		text += "\n"
+	}
+	dir := filepath.Join(root, filepath.FromSlash(inboxFolder()))
+	if !within(root, dir) {
+		fail(fmt.Errorf("草稿目录不在 vault 内: %s", dir))
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		fail(err)
+	}
+	base := time.Now().Format("2006-01-02 150405")
+	for i := 0; ; i++ {
+		name := base + ".md"
+		if i > 0 {
+			name = fmt.Sprintf("%s %d.md", base, i)
+		}
+		p := filepath.Join(dir, name)
+		f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+		if os.IsExist(err) {
+			continue
+		}
+		if err != nil {
+			fail(err)
+		}
+		_, err = f.WriteString(text)
+		if cerr := f.Close(); err == nil {
+			err = cerr
+		}
+		if err != nil {
+			fail(err)
+		}
+		fmt.Println(rel(root, p))
+		return
+	}
 }

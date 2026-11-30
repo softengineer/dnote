@@ -6,6 +6,7 @@ import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
 import { languages } from '@codemirror/language-data'
 import { syntaxHighlighting, HighlightStyle, indentOnInput, bracketMatching } from '@codemirror/language'
 import { searchKeymap, highlightSelectionMatches, search } from '@codemirror/search'
+import { TAG_PREFIX } from '../lib/tags'
 import { autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap, type CompletionContext } from '@codemirror/autocomplete'
 import { tags as t } from '@lezer/highlight'
 import { t as tr } from '../lib/i18n'
@@ -53,6 +54,7 @@ export interface EditorProps {
   showLineNumbers: boolean
   jump?: { line: number; nonce: number }
   getNoteNames: () => string[]
+  getTags?: () => string[]
   onChange: (text: string) => void
   onPasteFiles: (files: File[]) => Promise<string | null>
   onScrollLine?: (line: number) => void
@@ -76,6 +78,15 @@ export default function Editor(props: EditorProps) {
         options: propsRef.current.getNoteNames().map((n) => ({ label: n, apply: n + ']]', type: 'text' })),
         validFor: /^[^\]\n]*$/,
       }
+    }
+    // #标签 补全：# 后至少输入一个字符才弹出，避免干扰行首标题
+    const tagComplete = (ctx: CompletionContext) => {
+      const m = ctx.matchBefore(/#[\p{L}\p{N}_/-]*/u)
+      if (!m || (m.to - m.from < 2 && !ctx.explicit)) return null
+      if (m.from > 0 && !TAG_PREFIX.test(ctx.state.sliceDoc(m.from - 1, m.from))) return null
+      const tags = propsRef.current.getTags?.() ?? []
+      if (!tags.length) return null
+      return { from: m.from + 1, options: tags.map((t) => ({ label: t, type: 'keyword' })), validFor: /^[\p{L}\p{N}_/-]*$/u }
     }
     const pasteHandler = EditorView.domEventHandlers({
       paste(ev, view) {
@@ -115,7 +126,7 @@ export default function Editor(props: EditorProps) {
         highlightActiveLine(),
         highlightSelectionMatches(),
         search({ top: true }),
-        autocompletion({ override: [wikiComplete], icons: false }),
+        autocompletion({ override: [wikiComplete, tagComplete], icons: false }),
         markdown({ base: markdownLanguage, codeLanguages: languages, addKeymap: true }),
         syntaxHighlighting(mdHighlight),
         EditorView.lineWrapping,

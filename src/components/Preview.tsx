@@ -9,11 +9,12 @@ interface Props {
   resolveLink: (target: string) => string | null // wiki 名称 -> vault 相对路径
   onOpen: (target: string, opts: { wiki: boolean; newTab: boolean; heading?: string }) => void
   onToggleTask: (line: number, checked: boolean) => void
+  onTag?: (tag: string) => void
   syncLine?: number
   onDblClick?: (line: number | null) => void // 双击：传入最近块的源码行号（0 起）
 }
 
-export default function Preview({ content, notePath, vaultRoot, resolveLink, onOpen, onToggleTask, syncLine, onDblClick }: Props) {
+export default function Preview({ content, notePath, vaultRoot, resolveLink, onOpen, onToggleTask, onTag, syncLine, onDblClick }: Props) {
   const ref = useRef<HTMLDivElement>(null)
   const html = useMemo(() => renderMarkdown(content), [content])
 
@@ -59,6 +60,8 @@ export default function Preview({ content, notePath, vaultRoot, resolveLink, onO
     const a = t.closest('a')
     if (!a) return
     ev.preventDefault()
+    const tag = a.getAttribute('data-tag')
+    if (tag != null) return onTag?.(tag)
     const newTab = ev.ctrlKey || ev.metaKey || ev.button === 1
     const wiki = a.getAttribute('data-wikilink')
     if (wiki != null) {

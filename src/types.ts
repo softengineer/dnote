@@ -11,6 +11,9 @@ export interface VaultInfo { path: string; name: string; lastOpened?: number }
 export interface SearchMatch { line: number; text: string; col: number; len: number }
 export interface SearchResult { path: string; nameHit: boolean; matches: SearchMatch[] }
 
+export type TagIndex = Record<string, string[]> // 标签 -> 文件（vault 相对路径）
+export interface InboxItem { path: string; mtime: number; preview: string }
+
 export interface GitStatus {
   isRepo: boolean
   branch?: string
@@ -44,6 +47,8 @@ export interface Settings {
   dailyFolder: string
   dailyFormat: string
   dailyTemplate: string
+  inboxFolder: string
+  captureShortcut: string // Electron accelerator，空 = 关闭
   newNoteFolder: string
   attachmentFolder: string
   gitAutoSyncMinutes: number
@@ -56,7 +61,7 @@ export interface MenuItem { id?: string; label?: string; enabled?: boolean; chec
 
 export interface Api {
   init(): Promise<{ settings: Partial<Settings>; vaults: VaultInfo[]; vault: string | null; platform: string }>
-  saveSettings(s: Settings): Promise<void>
+  saveSettings(s: Settings): Promise<boolean> // false = 全局快捷键注册失败
   getSession(vault: string): Promise<Session | null>
   saveSession(vault: string, s: Session): Promise<void>
   listFonts(): Promise<string[]>
@@ -82,6 +87,8 @@ export interface Api {
   rename(from: string, to: string): Promise<string>
   trash(rel: string): Promise<void>
   search(q: string, opts?: { matchCase?: boolean; regex?: boolean }): Promise<SearchResult[]>
+  tags(): Promise<TagIndex>
+  inboxList(folder: string): Promise<InboxItem[]>
 
   git: {
     status(): Promise<GitStatus>
@@ -96,6 +103,7 @@ export interface Api {
     abortRebase(): Promise<GitStatus>
   }
   onVaultChanged(cb: (paths: string[]) => void): () => void
+  onCapture(cb: () => void): () => void
 }
 
 export interface Session { tabs: { path: string; mode: ViewMode }[]; active: string | null; sidebar?: string }

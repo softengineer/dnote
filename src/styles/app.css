@@ -321,3 +321,13 @@ button.status-item:hover { background: var(--bg-hover); color: var(--text); }
   animation: fade 0.15s;
 }
 .toast.error { border-left-color: var(--danger); }
+
+/* ---------- 标签 / 草稿 */
+.tag-row.selected { background: var(--selection); color: var(--text); }
+.tag-count { margin-left: auto; font-size: 0.8em; color: var(--text-faint); background: var(--bg-tertiary); border-radius: 8px; padding: 0 6px; }
+.inbox-list { flex: 1; }
+.inbox-item .name { flex: 1; min-width: 0; }
+.inbox-item .name.faint { color: var(--text-faint); font-style: italic; }
+.inbox-actions { display: none; gap: 2px; flex-shrink: 0; }
+.inbox-item:hover .inbox-actions { display: flex; }
+.inbox-item:hover .date { display: none; }

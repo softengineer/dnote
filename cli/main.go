@@ -161,6 +161,7 @@ type appConfig struct {
 	LastVault string                  `json:"lastVault"`
 	Settings  struct {
 		InboxFolder *string `json:"inboxFolder"`
+		Language    string  `json:"language"`
 	} `json:"settings"`
 }
 
@@ -504,10 +505,22 @@ func listTags(root string, files []string, filter string, color bool) bool {
 
 // ---------------------------------------------------------------- 草稿
 
-// 草稿目录：读 DNotes 设置里的 inboxFolder，默认“草稿”
+// 草稿目录：读 DNotes 设置里的 inboxFolder；未设置时按语言取默认值（与 src/lib/settings.ts 一致）
 func inboxFolder() string {
-	if cfg, err := loadConfig(); err == nil && cfg.Settings.InboxFolder != nil {
-		return strings.Trim(*cfg.Settings.InboxFolder, "/")
+	cfg, err := loadConfig()
+	if err == nil && cfg.Settings.InboxFolder != nil {
+		f := strings.Trim(*cfg.Settings.InboxFolder, "/")
+		// 与应用一致：仍是另一种语言的默认值时换成当前语言的默认值
+		if cfg.Settings.Language == "en" && f == "草稿" {
+			return "Drafts"
+		}
+		if cfg.Settings.Language != "en" && f == "Drafts" {
+			return "草稿"
+		}
+		return f
+	}
+	if err == nil && cfg.Settings.Language == "en" {
+		return "Drafts"
 	}
 	return "草稿"
 }

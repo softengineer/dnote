@@ -41,6 +41,28 @@ export const DEFAULT_SETTINGS: Settings = {
   sidebarWidth: 260,
 }
 
+type Lang = Settings['language']
+type LocalizedKey = 'dailyFolder' | 'inboxFolder' | 'dailyTemplate'
+
+/** 随语言变化的默认值（日记/草稿目录名、日记模板） */
+const LOCALIZED: Record<Lang, Pick<Settings, LocalizedKey>> = {
+  zh: { dailyFolder: '日记', inboxFolder: '草稿', dailyTemplate: '# {{date:YYYY年M月D日 ddd}}\n\n' },
+  en: { dailyFolder: 'Daily', inboxFolder: 'Drafts', dailyTemplate: '# {{date:YYYY-MM-DD ddd}}\n\n' },
+}
+
+/** 指定语言的完整默认设置 */
+export const defaultSettingsFor = (lang: Lang): Settings => ({ ...DEFAULT_SETTINGS, ...LOCALIZED[lang], language: lang })
+
+/** 把仍为其他语言默认值的字段换成 s.language 的默认值；用户自定义过的值保持不变 */
+export function localizeDefaults(s: Settings): Settings {
+  const out = { ...s }
+  const target = LOCALIZED[s.language] ?? LOCALIZED.zh
+  for (const k of Object.keys(target) as LocalizedKey[]) {
+    if ((Object.keys(LOCALIZED) as Lang[]).some((l) => l !== s.language && LOCALIZED[l][k] === s[k])) out[k] = target[k]
+  }
+  return out
+}
+
 const SYS_UI = `-apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif`
 const SYS_MONO = `"JetBrains Mono", "Cascadia Code", "Fira Code", Menlo, Consolas, "Noto Sans Mono CJK SC", monospace`
 const q = (f: string) => (f ? `"${f.replace(/"/g, '')}", ` : '')

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { X } from 'lucide-react'
 import type { Settings } from '../types'
-import { DEFAULT_SETTINGS, THEMES } from '../lib/settings'
+import { THEMES, defaultSettingsFor, localizeDefaults } from '../lib/settings'
 import { LANGUAGES, t, type I18nKey } from '../lib/i18n'
 
 interface Props {
@@ -75,7 +75,7 @@ export default function SettingsModal({ settings: s, onChange, onClose }: Props)
 
           {tab === 'appearance' && <>
             <Row label={t('language')}>
-              <select className="input" value={s.language} onChange={(e) => set('language', e.target.value as Settings['language'])}>
+              <select className="input" value={s.language} onChange={(e) => onChange(localizeDefaults({ ...s, language: e.target.value as Settings['language'] }))}>
                 {LANGUAGES.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
               </select>
             </Row>
@@ -149,7 +149,7 @@ export default function SettingsModal({ settings: s, onChange, onClose }: Props)
           )}
 
           <div className="settings-footer">
-            <button className="btn" onClick={() => onChange({ ...DEFAULT_SETTINGS, language: s.language })}>{t('resetSettings')}</button>
+            <button className="btn" onClick={() => onChange(defaultSettingsFor(s.language))}>{t('resetSettings')}</button>
           </div>
         </div>
       </div>

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Files, Search, CalendarDays, GitBranch, Settings as SettingsIcon, ArrowUpDown, PanelLeft, ChevronsUpDown, Tags, Inbox } from 'lucide-react'
 import type { GitStatus, Settings, TagIndex, TreeNode, VaultInfo, ViewMode } from './types'
-import { DEFAULT_SETTINGS, applySettings, renderTemplate } from './lib/settings'
+import { DEFAULT_SETTINGS, applySettings, localizeDefaults, renderTemplate } from './lib/settings'
 import { formatDate } from './lib/date'
 import { basename, dirname, fileUrl, isImage, isMarkdown, join, relative, sanitizeName, stem } from './lib/paths'
 import { wordCount } from './lib/markdown'
@@ -101,7 +101,7 @@ export default function App() {
   // ------------------------------------------------------------ 初始化 & 设置
   useEffect(() => {
     window.api.init().then(async (r) => {
-      const s = { ...DEFAULT_SETTINGS, ...r.settings }
+      const s = localizeDefaults({ ...DEFAULT_SETTINGS, ...r.settings })
       setSettings(s)
       applySettings(s)
       setVaults(r.vaults)

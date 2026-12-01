@@ -14,12 +14,17 @@ interface Props {
   onNewFolder: (dir: string) => void
   expanded: Set<string>
   setExpanded: (s: Set<string>) => void
+  pagedFolder?: string // 该目录下的文件分页显示（草稿目录），每次显示 PAGE 个
 }
+
+const PAGE = 10
 
 export default function FileTree(p: Props) {
   const [dropTarget, setDropTarget] = useState<string | null>(null)
   const rootRef = useRef<HTMLDivElement>(null)
   const revealed = useRef<string | null>(null)
+  const [limits, setLimits] = useState<Record<string, number>>({})
+  const paged = (p.pagedFolder ?? '').replace(/^\/+|\/+$/g, '')
 
   // 当前文件变化时滚动到可见位置；每个文件只滚动一次，避免用户手动展开其他目录时被拉回
   useEffect(() => {
@@ -67,7 +72,7 @@ export default function FileTree(p: Props) {
               {open ? <FolderOpen size={15} /> : <Folder size={15} />}
               <span className="name">{n.name}</span>
             </div>
-            {open && n.children && render(n.children, depth + 1)}
+            {open && n.children && renderChildren(n.path, n.children, depth + 1)}
           </div>
         )
       }
@@ -91,6 +96,26 @@ export default function FileTree(p: Props) {
       )
     })
 
+  // 草稿目录：子目录全部显示，文件只显示前 limit 个，点击“更多”再加载 PAGE 个
+  const renderChildren = (dir: string, nodes: TreeNode[], depth: number): React.ReactNode => {
+    if (!paged || dir !== paged) return render(nodes, depth)
+    const dirs = nodes.filter((n) => n.type === 'dir')
+    const files = nodes.filter((n) => n.type === 'file')
+    const limit = limits[dir] ?? PAGE
+    const rest = files.length - limit
+    return (<>
+      {render(dirs, depth)}
+      {render(files.slice(0, limit), depth)}
+      {rest > 0 && (
+        <div className="tree-item tree-more" style={{ paddingLeft: 8 + depth * 14 }}
+          onClick={() => setLimits((l) => ({ ...l, [dir]: limit + PAGE }))}>
+          <span className="chev-space" />
+          <span className="name">{t('showMore', { n: rest })}</span>
+        </div>
+      )}
+    </>)
+  }
+
   return (
     <div className="panel" ref={rootRef}>
       <div className="panel-header">
@@ -106,7 +131,7 @@ export default function FileTree(p: Props) {
         onContextMenu={(e) => { e.preventDefault(); p.onContext(null) }}
         {...dropProps('')}
       >
-        {render(p.tree, 0)}
+        {renderChildren('', p.tree, 0)}
         {!p.tree.length && <div className="empty">{t('emptyTree')}</div>}
       </div>
     </div>

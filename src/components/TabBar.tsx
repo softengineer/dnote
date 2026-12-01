@@ -14,6 +14,7 @@ interface Props {
   onReorder: (from: number, to: number) => void
   onMode: (mode: ViewMode) => void
   onNew: () => void
+  onRename: (id: string) => void
   // git 远程按钮：仅当 vault 是有 remote 的仓库时显示
   gitRemote?: boolean
   gitBusy?: string | null
@@ -21,12 +22,12 @@ interface Props {
   onPush?: () => void
 }
 
-export default function TabBar({ tabs, active, onSelect, onClose, onContext, onReorder, onMode, onNew, gitRemote, gitBusy, onPull, onPush }: Props) {
+export default function TabBar({ tabs, active, onSelect, onClose, onContext, onReorder, onMode, onNew, onRename, gitRemote, gitBusy, onPull, onPush }: Props) {
   const [drag, setDrag] = useState<number | null>(null)
   const cur = tabs.find((t) => t.id === active)
   return (
     <div className="tabbar">
-      {/* 双击标签后的空白处 = 新建笔记 */}
+      {/* 双击标签后的空白处 = 新建草稿；双击标签 = 重命名 */}
       <div className="tabs" onDoubleClick={(e) => { if (e.target === e.currentTarget) onNew() }}>
         {tabs.map((t, i) => (
           <div
@@ -39,6 +40,7 @@ export default function TabBar({ tabs, active, onSelect, onClose, onContext, onR
             onDrop={() => { if (drag != null && drag !== i) onReorder(drag, i); setDrag(null) }}
             onMouseDown={(e) => { if (e.button === 1) { e.preventDefault(); onClose(t.id) } }}
             onClick={() => onSelect(t.id)}
+            onDoubleClick={() => onRename(t.id)}
             onContextMenu={(e) => { e.preventDefault(); onContext(t.id) }}
           >
             <span className="tab-title">{t.title}</span>

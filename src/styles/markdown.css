@@ -1,6 +1,6 @@
 .markdown-body {
   max-width: var(--readable-width);
-  margin: 0 auto;
+  margin: 0;
   padding: 24px 32px 30vh;
   font-family: var(--font-text);
   font-size: var(--text-size);

@@ -26,7 +26,7 @@ export const DEFAULT_SETTINGS: Settings = {
   readableWidth: 780,
   defaultMode: 'edit',
   autosave: true,
-  showLineNumbers: false,
+  showLineNumbers: true,
   showToolbar: true,
   dailyFolder: '日记',
   dailyFormat: 'YYYY-MM-DD',

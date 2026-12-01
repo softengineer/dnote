@@ -36,7 +36,7 @@ const mdHighlight = HighlightStyle.define([
 const baseTheme = EditorView.theme({
   '&': { height: '100%', color: 'var(--text)', backgroundColor: 'transparent', fontSize: 'var(--text-size)' },
   '.cm-scroller': { fontFamily: 'var(--font-text)', lineHeight: 'var(--line-height)', overflow: 'auto' },
-  '.cm-content': { maxWidth: 'var(--readable-width)', margin: '0 auto', padding: '24px 32px 40vh', caretColor: 'var(--accent)' },
+  '.cm-content': { maxWidth: 'var(--readable-width)', margin: '0', padding: '24px 32px 40vh', caretColor: 'var(--accent)' },
   '.cm-cursor': { borderLeftColor: 'var(--accent)', borderLeftWidth: '2px' },
   '&.cm-focused': { outline: 'none' },
   '.cm-activeLine': { backgroundColor: 'var(--active-line)' },

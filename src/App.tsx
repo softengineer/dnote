@@ -747,6 +747,7 @@ export default function App() {
               onNewFolder={createFolder}
               expanded={expanded}
               setExpanded={setExpanded}
+              pagedFolder={settings.inboxFolder}
             />
           )}
           {side === 'search' && <SearchPanel focusNonce={searchNonce} onOpen={(p, line) => openFile(p, { line })} />}
@@ -784,7 +785,11 @@ ${t('switchVault')}`} onClick={vaultMenu}>
           onContext={tabContext}
           onReorder={(a, b) => setTabs((ts) => { const n = [...ts]; const [x] = n.splice(a, 1); n.splice(b, 0, x); return n })}
           onMode={setMode}
-          onNew={() => createNote('')}
+          onNew={newScratch}
+          onRename={(id) => {
+            const tab = tabsRef.current.find((x) => x.id === id)
+            if (tab && tab.kind !== 'history') rename({ name: basename(tab.path), path: tab.path, type: 'file' })
+          }}
           gitRemote={!!git?.isRepo && !!git.remote}
           gitBusy={gitBusy}
           onPull={() => runGit('pull')}

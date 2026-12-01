@@ -192,7 +192,9 @@ async function readTree(root, dir = root) {
       nodes.push({ name: ent.name, path: toRel(root, abs), type: 'file', mtime })
     }
   }
-  nodes.sort((a, b) => (a.type !== b.type ? (a.type === 'dir' ? -1 : 1) : a.name.localeCompare(b.name, 'zh-CN', { numeric: true })))
+  // 目录在前按名称排序；文件按最后修改时间倒序（同一时间再按名称）
+  const byName = (a, b) => a.name.localeCompare(b.name, 'zh-CN', { numeric: true })
+  nodes.sort((a, b) => (a.type !== b.type ? (a.type === 'dir' ? -1 : 1) : a.type === 'file' ? (b.mtime || 0) - (a.mtime || 0) || byName(a, b) : byName(a, b)))
   return nodes
 }
 

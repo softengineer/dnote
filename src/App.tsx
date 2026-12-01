@@ -807,7 +807,10 @@ ${t('switchVault')}`} onClick={vaultMenu}>
               )}
               {t.kind === 'md' && (
                 <>
-                  {t.mode !== 'preview' && settings.showToolbar && <FormatToolbar view={editorViews[t.id] ?? null} />}
+                  {t.mode !== 'preview' && (
+                    <FormatToolbar view={editorViews[t.id] ?? null} expanded={settings.showToolbar}
+                      onToggle={() => setSettings((s) => ({ ...s, showToolbar: !s.showToolbar }))} />
+                  )}
                   <div className="pane-body">
                   {t.mode !== 'preview' && (
                     <div className="editor-wrap">

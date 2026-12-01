@@ -5,6 +5,7 @@ import { undo, redo } from '@codemirror/commands'
 import {
   Bold, Italic, Strikethrough, Code, Highlighter, List, ListOrdered, ListChecks, Quote,
   Link, Image, SquareCode, Table, Minus, Undo2, Redo2, IndentIncrease, IndentDecrease,
+  PanelTopClose, PanelTopOpen,
 } from 'lucide-react'
 import { t } from '../lib/i18n'
 import { wrap } from './Editor'
@@ -112,9 +113,9 @@ function link(view: EditorView, image = false) {
   view.focus()
 }
 
-interface Props { view: EditorView | null }
+interface Props { view: EditorView | null; expanded: boolean; onToggle: () => void }
 
-export default function FormatToolbar({ view }: Props) {
+export default function FormatToolbar({ view, expanded, onToggle }: Props) {
   const [, rerender] = useReducer((x: number) => x + 1, 0)
 
   // 光标移动时刷新标题下拉框的当前值
@@ -132,6 +133,19 @@ export default function FormatToolbar({ view }: Props) {
   )
   const level = view ? headingLevel(view) : 0
   const S = 16
+  // 展开/收起按钮：两种状态下都可见
+  const toggle = (
+    <button
+      className={'icon-btn toolbar-toggle' + (expanded ? '' : ' floating')}
+      title={t(expanded ? 'hideToolbar' : 'showToolbarBtn')}
+      onMouseDown={(e) => e.preventDefault()}
+      onClick={onToggle}
+    >
+      {expanded ? <PanelTopClose size={S} /> : <PanelTopOpen size={S} />}
+    </button>
+  )
+
+  if (!expanded) return toggle
 
   return (
     <div className="format-toolbar">
@@ -167,6 +181,7 @@ export default function FormatToolbar({ view }: Props) {
       <span className="sep" />
       {btn(t('fmtUndo') + ' (Ctrl+Z)', <Undo2 size={S} />, (v) => { undo(v); v.focus() })}
       {btn(t('fmtRedo') + ' (Ctrl+Shift+Z)', <Redo2 size={S} />, (v) => { redo(v); v.focus() })}
+      {toggle}
     </div>
   )
 }

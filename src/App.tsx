@@ -424,6 +424,32 @@ export default function App() {
     await removePath(node.path)
   }
 
+  /** 去掉父目录也在列表中的子路径，避免重复移动/删除 */
+  const topLevel = (paths: string[]) => paths.filter((x) => !paths.some((y) => y !== x && x.startsWith(y + '/')))
+
+  async function moveMany(paths: string[], toDir: string) {
+    for (const from of topLevel(paths)) await move(from, join(toDir, basename(from)))
+  }
+
+  async function moveManyPrompt(paths: string[]) {
+    const r = await prompt(t('moveTo'), (dirname(paths[0]) || '') + '/', t('moveToPlaceholder'))
+    if (r == null) return
+    await moveMany(paths, r.replace(/^\/+|\/+$/g, ''))
+  }
+
+  async function removeMany(paths: string[]) {
+    const list = topLevel(paths)
+    if (!list.length) return
+    const msg = list.length === 1 ? t('confirmTrash', { path: list[0] }) : t('confirmTrashMany', { n: list.length })
+    if (!(await confirm(t('delete'), msg, true))) return
+    for (const x of list) await removePath(x)
+  }
+
+  /** 每个文件各开一个新标签页（目录与非 md/图片文件跳过） */
+  async function openMany(paths: string[]) {
+    for (const x of paths) if (isMarkdown(x) || isImage(x)) await openFile(x, { newTab: true })
+  }
+
   async function removePath(path: string) {
     try {
       await window.api.trash(path)
@@ -477,14 +503,29 @@ export default function App() {
     toast(t('promoted', { path: final }))
   }
 
-  async function treeContext(node: TreeNode | null) {
+  async function treeContext(node: TreeNode | null, selected: string[] = []) {
+    if (node && selected.length > 1) {
+      const files = selected.filter((x) => isMarkdown(x) || isImage(x))
+      const r = await window.api.popupMenu([
+        { id: 'open', label: t('openSelected', { n: files.length }), enabled: files.length > 0 },
+        { id: 'move', label: t('moveTo') },
+        { id: 'copy', label: t('copyPath') },
+        { type: 'separator' },
+        { id: 'delete', label: t('deleteSelected', { n: selected.length }) },
+      ])
+      if (r === 'open') openMany(files)
+      else if (r === 'move') moveManyPrompt(selected)
+      else if (r === 'copy') navigator.clipboard.writeText(selected.join('\n'))
+      else if (r === 'delete') removeMany(selected)
+      return
+    }
     const dir = node ? (node.type === 'dir' ? node.path : dirname(node.path)) : ''
     const items = [
       { id: 'note', label: t('newNote') }, { id: 'folder', label: t('newFolder') },
       ...(node ? [
         { type: 'separator' as const },
         ...(node.type === 'file' ? [{ id: 'newtab', label: t('openInNewTab') }] : []),
-        { id: 'rename', label: t('rename') }, { id: 'copy', label: t('copyPath') },
+        { id: 'rename', label: t('rename') }, { id: 'move', label: t('moveTo') }, { id: 'copy', label: t('copyPath') },
         { id: 'reveal', label: t('revealInFolder') }, { type: 'separator' as const }, { id: 'delete', label: t('delete') },
       ] : []),
     ]
@@ -494,6 +535,7 @@ export default function App() {
     else if (!node) return
     else if (r === 'newtab') openFile(node.path, { newTab: true })
     else if (r === 'rename') rename(node)
+    else if (r === 'move') moveManyPrompt([node.path])
     else if (r === 'copy') navigator.clipboard.writeText(node.path)
     else if (r === 'reveal') window.api.reveal(node.path)
     else if (r === 'delete') remove(node)
@@ -742,7 +784,8 @@ export default function App() {
               activePath={active?.path ?? null}
               onOpen={(p, nt) => openFile(p, { newTab: nt })}
               onContext={treeContext}
-              onMove={(from, toDir) => move(from, join(toDir, basename(from)))}
+              onMove={moveMany}
+              onDelete={removeMany}
               onNewNote={(d) => createNote(d)}
               onNewFolder={createFolder}
               expanded={expanded}

@@ -8,8 +8,9 @@ interface Props {
   tree: TreeNode[]
   activePath: string | null
   onOpen: (path: string, newTab: boolean) => void
-  onContext: (node: TreeNode | null) => void
-  onMove: (from: string, toDir: string) => void
+  onContext: (node: TreeNode | null, selected: string[]) => void
+  onMove: (from: string[], toDir: string) => void
+  onDelete: (paths: string[]) => void
   onNewNote: (dir: string) => void
   onNewFolder: (dir: string) => void
   expanded: Set<string>
@@ -25,6 +26,61 @@ export default function FileTree(p: Props) {
   const revealed = useRef<string | null>(null)
   const [limits, setLimits] = useState<Record<string, number>>({})
   const paged = (p.pagedFolder ?? '').replace(/^\/+|\/+$/g, '')
+  // 多选：Ctrl/Cmd 点击切换，Shift 点击按可见顺序连选
+  const [selected, setSelected] = useState<Set<string>>(new Set())
+  const anchor = useRef<string | null>(null)
+  const visible: string[] = [] // 本次渲染的可见条目顺序，供 Shift 连选
+
+  // 树变化后去掉已不存在的选中项
+  useEffect(() => {
+    setSelected((sel) => {
+      if (!sel.size) return sel
+      const all = new Set<string>()
+      const walk = (ns: TreeNode[]) => ns.forEach((n) => { all.add(n.path); if (n.children) walk(n.children) })
+      walk(p.tree)
+      const next = new Set([...sel].filter((x) => all.has(x)))
+      return next.size === sel.size ? sel : next
+    })
+  }, [p.tree])
+
+  /** 处理点击选择；返回 true 表示是多选操作（不再执行打开/展开） */
+  const select = (e: React.MouseEvent, path: string) => {
+    if (e.shiftKey && anchor.current && visible.includes(anchor.current)) {
+      const [a, b] = [visible.indexOf(anchor.current), visible.indexOf(path)].sort((x, y) => x - y)
+      setSelected(new Set(visible.slice(a, b + 1)))
+      return true
+    }
+    if (e.ctrlKey || e.metaKey) {
+      const next = new Set(selected)
+      if (next.has(path)) next.delete(path)
+      else next.add(path)
+      setSelected(next)
+      anchor.current = path
+      return true
+    }
+    setSelected(new Set([path]))
+    anchor.current = path
+    return false
+  }
+
+  // 拖动的条目在选中集合内时拖动整个选区
+  const dragStart = (e: React.DragEvent, path: string) => {
+    const list = selected.has(path) ? [...selected] : [path]
+    e.dataTransfer.setData('text/dnote-path', JSON.stringify(list))
+  }
+
+  const context = (e: React.MouseEvent, n: TreeNode) => {
+    e.preventDefault(); e.stopPropagation()
+    let list = [...selected]
+    if (!selected.has(n.path)) { list = [n.path]; setSelected(new Set(list)); anchor.current = n.path }
+    p.onContext(n, list)
+  }
+
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === 'Escape') setSelected(new Set())
+    else if (e.key === 'Delete' && selected.size) { e.preventDefault(); p.onDelete([...selected]) }
+    else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') { e.preventDefault(); setSelected(new Set(visible)) }
+  }
 
   // 当前文件变化时滚动到可见位置；每个文件只滚动一次，避免用户手动展开其他目录时被拉回
   useEffect(() => {
@@ -47,25 +103,30 @@ export default function FileTree(p: Props) {
     onDragLeave: () => setDropTarget((d) => (d === dir ? null : d)),
     onDrop: (e: React.DragEvent) => {
       e.preventDefault(); e.stopPropagation(); setDropTarget(null)
-      const from = e.dataTransfer.getData('text/dnote-path')
-      if (from) p.onMove(from, dir)
+      const raw = e.dataTransfer.getData('text/dnote-path')
+      if (!raw) return
+      let from: string[]
+      try { from = JSON.parse(raw) } catch { from = [raw] }
+      if (from.length) p.onMove(from, dir)
     },
   })
 
   const render = (nodes: TreeNode[], depth: number): React.ReactNode =>
     nodes.map((n) => {
       const pad = { paddingLeft: 8 + depth * 14 }
+      visible.push(n.path)
+      const sel = selected.has(n.path) ? 'selected' : ''
       if (n.type === 'dir') {
         const open = p.expanded.has(n.path)
         return (
           <div key={n.path}>
             <div
-              className={`tree-item dir ${dropTarget === n.path ? 'drop' : ''}`}
+              className={`tree-item dir ${sel} ${dropTarget === n.path ? 'drop' : ''}`}
               style={pad}
               draggable
-              onDragStart={(e) => e.dataTransfer.setData('text/dnote-path', n.path)}
-              onClick={() => toggle(n.path)}
-              onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); p.onContext(n) }}
+              onDragStart={(e) => dragStart(e, n.path)}
+              onClick={(e) => { if (!select(e, n.path)) toggle(n.path) }}
+              onContextMenu={(e) => context(e, n)}
               {...dropProps(n.path)}
             >
               <ChevronRight size={14} className={`chev ${open ? 'open' : ''}`} />
@@ -80,14 +141,14 @@ export default function FileTree(p: Props) {
       return (
         <div
           key={n.path}
-          className={`tree-item file ${p.activePath === n.path ? 'active' : ''}`}
+          className={`tree-item file ${sel} ${p.activePath === n.path ? 'active' : ''}`}
           style={pad}
           title={n.path}
           draggable
-          onDragStart={(e) => e.dataTransfer.setData('text/dnote-path', n.path)}
-          onClick={(e) => p.onOpen(n.path, e.ctrlKey || e.metaKey)}
+          onDragStart={(e) => dragStart(e, n.path)}
+          onClick={(e) => { if (!select(e, n.path)) p.onOpen(n.path, false) }}
           onAuxClick={(e) => e.button === 1 && p.onOpen(n.path, true)}
-          onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); p.onContext(n) }}
+          onContextMenu={(e) => context(e, n)}
         >
           <span className="chev-space" />
           <Icon size={15} />
@@ -128,7 +189,10 @@ export default function FileTree(p: Props) {
       </div>
       <div
         className={`tree ${dropTarget === '' ? 'drop' : ''}`}
-        onContextMenu={(e) => { e.preventDefault(); p.onContext(null) }}
+        tabIndex={-1}
+        onKeyDown={onKeyDown}
+        onClick={(e) => { if (e.target === e.currentTarget) setSelected(new Set()) }}
+        onContextMenu={(e) => { e.preventDefault(); setSelected(new Set()); p.onContext(null, []) }}
         {...dropProps('')}
       >
         {renderChildren('', p.tree, 0)}

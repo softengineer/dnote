@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ChevronRight, ChevronsDownUp, FileText, Hash } from 'lucide-react'
+import { ChevronRight, ChevronsDownUp, FileText } from 'lucide-react'
 import type { TagIndex } from '../types'
 import { t } from '../lib/i18n'
 
@@ -79,7 +79,6 @@ export default function TagPanel({ index, activePath, focus, onOpen }: Props) {
       <div key={n.full}>
         <div className={`tree-item tag-row ${selected === n.full ? 'selected' : ''}`} style={{ paddingLeft: 6 + depth * 14 }} onClick={() => toggle(n.full)}>
           <ChevronRight size={14} className={`chev ${open ? 'open' : ''}`} />
-          <Hash size={14} />
           <span className="name">{label}</span>
           <span className="tag-count">{n.count}</span>
         </div>

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Files, Search, CalendarDays, GitBranch, Settings as SettingsIcon, FolderSync, ArrowUpDown, PanelLeft, ChevronsUpDown, Tags, Inbox } from 'lucide-react'
+import { Files, Search, CalendarDays, GitBranch, Settings as SettingsIcon, ArrowUpDown, PanelLeft, ChevronsUpDown, Tags, Inbox } from 'lucide-react'
 import type { GitStatus, Settings, TagIndex, TreeNode, VaultInfo, ViewMode } from './types'
 import { DEFAULT_SETTINGS, applySettings, renderTemplate } from './lib/settings'
 import { formatDate } from './lib/date'
@@ -699,7 +699,7 @@ export default function App() {
     </button>
   )
 
-  // vault 切换菜单（左下角 vault 名称与 ribbon 按钮共用）
+  // vault 切换菜单（左下角 vault 名称）
   const vaultMenu = async () => {
     const r = await window.api.popupMenu([
       ...vaults.slice(0, 15).map((v) => ({ id: 'open:' + v.path, label: v.name, checked: v.path === vault.path })),
@@ -731,7 +731,6 @@ export default function App() {
         {sideButton('inbox', Inbox, t('inbox') + ' (Ctrl+Shift+N)')}
         {sideButton('git', GitBranch, t('gitSync'))}
         <div className="spacer" />
-        <button className="ribbon-btn" title={t('switchVault')} onClick={vaultMenu}><FolderSync size={19} /></button>
         <button className="ribbon-btn" title={t('settings') + ' (Ctrl+,)'} onClick={() => setShowSettings(true)}><SettingsIcon size={19} /></button>
       </div>
 

@@ -27,6 +27,8 @@ const zh = {
   closeVault: '关闭 vault',
   manageVaults: '管理 vault…',
   toggleSidebar: '侧边栏',
+  collapseSidebar: '收起侧边栏',
+  expandSidebar: '展开侧边栏',
   // 文件树
   newNote: '新建笔记',
   newFolder: '新建文件夹',
@@ -279,6 +281,8 @@ const en: Record<I18nKey, string> = {
   closeVault: 'Close vault',
   manageVaults: 'Manage vaults…',
   toggleSidebar: 'Sidebar',
+  collapseSidebar: 'Collapse sidebar',
+  expandSidebar: 'Expand sidebar',
   newNote: 'New note',
   newFolder: 'New folder',
   collapseAll: 'Collapse all',

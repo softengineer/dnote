@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Files, Search, CalendarDays, GitBranch, Settings as SettingsIcon, ArrowUpDown, PanelLeft, ChevronsUpDown, Tags, Inbox } from 'lucide-react'
+import { Files, Search, CalendarDays, GitBranch, Settings as SettingsIcon, ArrowUpDown, PanelLeft, ChevronsUpDown, ChevronsLeft, ChevronsRight, Tags, Inbox } from 'lucide-react'
 import type { GitStatus, Settings, TagIndex, TreeNode, VaultInfo, ViewMode } from './types'
 import { DEFAULT_SETTINGS, applySettings, localizeDefaults, renderTemplate } from './lib/settings'
 import { formatDate } from './lib/date'
@@ -813,10 +813,16 @@ ${t('switchVault')}`} onClick={vaultMenu}>
             <ChevronsUpDown size={14} />
           </button>
           <div className="resizer" onMouseDown={startResize} />
+          {/* 侧边栏右边缘中部的折叠按钮 */}
+          <button className="sidebar-toggle" title={t('collapseSidebar') + ' (Ctrl+\\)'} onClick={() => setSideHidden(true)}><ChevronsLeft size={16} /></button>
         </aside>
       )}
 
       <main className="main">
+        {/* 侧边栏折叠后，在主区左边缘显示展开按钮 */}
+        {sideHidden && (
+          <button className="sidebar-toggle collapsed" title={t('expandSidebar') + ' (Ctrl+\\)'} onClick={() => setSideHidden(false)}><ChevronsRight size={16} /></button>
+        )}
         <TabBar
           tabs={tabs.map((t) => ({
             id: t.id, path: t.path, kind: t.kind, mode: t.mode, dirty: t.content !== t.saved,

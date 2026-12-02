@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { CaseSensitive, Regex, FileText } from 'lucide-react'
+import { CaseSensitive, Regex, FileText, X } from 'lucide-react'
 import type { SearchResult } from '../types'
 import { t } from '../lib/i18n'
 
@@ -43,7 +43,15 @@ export default function SearchPanel({ focusNonce, onOpen }: Props) {
     <div className="panel">
       <div className="panel-header"><span>{t('search')}</span></div>
       <div className="search-box">
-        <input ref={input} className="input" placeholder={t('searchPlaceholder')} value={q} onChange={(e) => setQ(e.target.value)} />
+        {/* 输入框末尾的 × 按钮：一键清空搜索内容 */}
+        <div className="search-input-wrap">
+          <input ref={input} className="input" placeholder={t('searchPlaceholder')} value={q} onChange={(e) => setQ(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Escape' && q) { e.stopPropagation(); setQ('') } }} />
+          {q && (
+            <button className="search-clear" title={t('clearSearch')} onMouseDown={(e) => e.preventDefault()}
+              onClick={() => { setQ(''); input.current?.focus() }}><X size={14} /></button>
+          )}
+        </div>
         <button className={`icon-btn toggle ${matchCase ? 'on' : ''}`} title={t('matchCase')} onClick={() => setMatchCase(!matchCase)}><CaseSensitive size={16} /></button>
         <button className={`icon-btn toggle ${regex ? 'on' : ''}`} title={t('useRegex')} onClick={() => setRegex(!regex)}><Regex size={16} /></button>
       </div>

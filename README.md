@@ -55,6 +55,17 @@ dnote --capture [text...]                     # add a scratch note; reads stdin 
 
 Without `--vault`, it uses the known vault containing the current directory, otherwise the vault DNotes last opened (read from the app's `config.json`, e.g. `~/.config/dnotes/config.json`). If there is no exact file name match, it falls back to substring matching.
 
+### MCP server
+
+`dnote mcp` runs an [MCP](https://modelcontextprotocol.io) server over stdio so AI clients (Claude Code, Claude Desktop, …) can read and write notes:
+
+```bash
+claude mcp add dnotes -- ~/.local/bin/dnote mcp                 # uses the same default vault as the CLI
+claude mcp add dnotes -- ~/.local/bin/dnote mcp --vault ~/notes --read-only
+```
+
+Tools: `list_notes`, `read_note`, `search_notes`, `list_tags`, `notes_by_tag` (read) and `create_note`, `write_note` (overwrite / append), `capture`, `move_note`, `delete_note` (write; hidden with `--read-only`). Paths are vault-relative and cannot leave the vault or enter hidden / ignored directories. `delete_note` moves files to the vault's `.trash/` instead of deleting them. DNotes picks up changes through its file watcher; if a note is open with unsaved edits, the app shows a conflict warning instead of reloading it.
+
 ## Structure
 
 ```

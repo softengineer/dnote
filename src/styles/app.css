@@ -138,6 +138,14 @@ select.input { width: auto; min-width: 140px; }
 
 /* ---------- 搜索 */
 .search-box { display: flex; gap: 4px; align-items: center; padding: 4px 10px; }
+.search-input-wrap { position: relative; flex: 1; min-width: 0; display: flex; align-items: center; }
+.search-input-wrap .input { padding-right: 26px; }
+.search-clear {
+  position: absolute; right: 4px; display: flex; align-items: center; justify-content: center;
+  width: 20px; height: 20px; padding: 0; border: none; border-radius: 4px;
+  background: transparent; color: var(--text-faint); cursor: pointer;
+}
+.search-clear:hover { color: var(--text); background: var(--bg-hover); }
 .search-meta { padding: 4px 14px; font-size: 0.85em; color: var(--text-faint); min-height: 22px; }
 .search-meta .err { color: var(--danger); }
 .search-results { flex: 1; overflow: auto; padding: 0 6px 20px; user-select: text; }

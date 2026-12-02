@@ -46,6 +46,7 @@ const zh = {
   cannotMoveIntoSelf: '不能移动到自身内部',
   // 标签页
   close: '关闭',
+  clearSearch: '清空搜索',
   closeOthers: '关闭其他标签',
   closeRight: '关闭右侧标签',
   closeAll: '关闭全部',
@@ -295,6 +296,7 @@ const en: Record<I18nKey, string> = {
   moveToPlaceholder: 'Target folder (vault-relative, / for root)',
   cannotMoveIntoSelf: 'Cannot move a folder into itself',
   close: 'Close',
+  clearSearch: 'Clear search',
   closeOthers: 'Close other tabs',
   closeRight: 'Close tabs to the right',
   closeAll: 'Close all',

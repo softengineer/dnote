@@ -6,6 +6,7 @@
 //	dnote --tags                               列出所有标签及文章数
 //	dnote --tag <标签>                         列出带该标签（含子标签）的笔记
 //	dnote --capture [文字...]                  新建一条草稿（无文字时读取标准输入）
+//	dnote mcp [--vault <路径>] [--read-only]  以 MCP 服务器方式运行（stdio），供 AI 客户端读写笔记
 //
 // 未指定 --vault 时：当前目录位于某个已知 vault 内则用它，否则用 DNotes 最后打开的 vault。
 package main
@@ -35,6 +36,8 @@ const usage = `用法:
   dnote --tag <标签>                          列出带该标签（含子标签，如 工作 包含 工作/会议）的笔记
   dnote --capture [文字...]                   新建一条草稿到草稿目录；没有文字时读取标准输入
                                               例：echo "临时想法" | dnote --capture
+  dnote mcp [--vault <路径>] [--read-only]    以 MCP 服务器方式运行（stdio JSON-RPC），供 AI 客户端读写笔记
+                                              例：claude mcp add dnotes -- dnote mcp
 
 未指定 --vault 时，优先使用当前目录所在的 vault，否则使用 DNotes 最后打开的 vault。
 `
@@ -46,6 +49,10 @@ type options struct {
 }
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "mcp" {
+		runMCP(os.Args[2:])
+		return
+	}
 	opts, err := parseArgs(os.Args[1:])
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "dnote: %v\n\n%s", err, usage)
@@ -450,12 +457,14 @@ func extractTags(text string) []string {
 }
 
 // 无参数时列出全部标签；指定 filter 时列出带该标签（含子标签）的笔记。大小写不敏感
-func listTags(root string, files []string, filter string, color bool) bool {
-	type entry struct {
-		name  string
-		files map[string]bool
-	}
-	index := map[string]*entry{}
+type tagEntry struct {
+	name  string
+	files map[string]bool
+}
+
+// 标签索引：小写标签 -> 显示名 + 文件集合（大小写不同的标签合并）
+func tagIndex(files []string) map[string]*tagEntry {
+	index := map[string]*tagEntry{}
 	for _, f := range files {
 		b, err := os.ReadFile(f)
 		if err != nil {
@@ -464,23 +473,17 @@ func listTags(root string, files []string, filter string, color bool) bool {
 		for _, t := range extractTags(string(b)) {
 			k := strings.ToLower(t)
 			if index[k] == nil {
-				index[k] = &entry{name: t, files: map[string]bool{}}
+				index[k] = &tagEntry{name: t, files: map[string]bool{}}
 			}
 			index[k].files[f] = true
 		}
 	}
-	if filter == "" {
-		keys := make([]string, 0, len(index))
-		for k := range index {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
-		for _, k := range keys {
-			fmt.Printf("%s %s\n", paint(color, cPath, "#"+index[k].name), paint(color, cLine, fmt.Sprint(len(index[k].files))))
-		}
-		return len(keys) > 0
-	}
-	q := strings.ToLower(cleanTag(filter))
+	return index
+}
+
+// 带该标签（含子标签）的文件，按相对路径排序
+func filesWithTag(root string, index map[string]*tagEntry, tag string) []string {
+	q := strings.ToLower(cleanTag(tag))
 	hit := map[string]bool{}
 	for k, e := range index {
 		if k == q || strings.HasPrefix(k, q+"/") {
@@ -494,6 +497,24 @@ func listTags(root string, files []string, filter string, color bool) bool {
 		list = append(list, rel(root, f))
 	}
 	sort.Strings(list)
+	return list
+}
+
+func listTags(root string, files []string, filter string, color bool) bool {
+	index := tagIndex(files)
+	if filter == "" {
+		keys := make([]string, 0, len(index))
+		for k := range index {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			fmt.Printf("%s %s\n", paint(color, cPath, "#"+index[k].name), paint(color, cLine, fmt.Sprint(len(index[k].files))))
+		}
+		return len(keys) > 0
+	}
+	list := filesWithTag(root, index, filter)
+	q := strings.ToLower(cleanTag(filter))
 	for _, f := range list {
 		fmt.Println(f)
 	}
@@ -534,18 +555,27 @@ func capture(root string, words []string) {
 		}
 		text = string(b)
 	}
+	p, err := createDraft(root, text)
+	if err != nil {
+		fail(err)
+	}
+	fmt.Println(rel(root, p))
+}
+
+// 在草稿目录新建一条以时间命名的草稿，返回绝对路径
+func createDraft(root, text string) (string, error) {
 	if strings.TrimSpace(text) == "" {
-		fail(fmt.Errorf("草稿内容为空"))
+		return "", fmt.Errorf("草稿内容为空")
 	}
 	if !strings.HasSuffix(text, "\n") {
 		text += "\n"
 	}
 	dir := filepath.Join(root, filepath.FromSlash(inboxFolder()))
 	if !within(root, dir) {
-		fail(fmt.Errorf("草稿目录不在 vault 内: %s", dir))
+		return "", fmt.Errorf("草稿目录不在 vault 内: %s", dir)
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
-		fail(err)
+		return "", err
 	}
 	base := time.Now().Format("2006-01-02 150405")
 	for i := 0; ; i++ {
@@ -559,16 +589,12 @@ func capture(root string, words []string) {
 			continue
 		}
 		if err != nil {
-			fail(err)
+			return "", err
 		}
 		_, err = f.WriteString(text)
 		if cerr := f.Close(); err == nil {
 			err = cerr
 		}
-		if err != nil {
-			fail(err)
-		}
-		fmt.Println(rel(root, p))
-		return
+		return p, err
 	}
 }

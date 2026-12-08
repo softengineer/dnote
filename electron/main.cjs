@@ -90,6 +90,39 @@ const m = (k) => (MSG[config.settings?.language] ?? MSG.zh)[k]
 // ---------------------------------------------------------------- 插件
 const pluginsDir = () => path.join(app.getPath('userData'), 'plugins')
 const plugins = createPlugins(pluginsDir, m)
+// 随应用发布的内置插件（打包后在 resources/bundled-plugins，开发时取 examples/plugins）
+const BUNDLED_PLUGINS = ['json-tools']
+const bundledPluginsDir = () => (app.isPackaged ? path.join(process.resourcesPath, 'bundled-plugins') : path.join(__dirname, '..', 'examples', 'plugins'))
+const cmpVersion = (a, b) => {
+  const pa = String(a).split('.').map((x) => parseInt(x, 10) || 0), pb = String(b).split('.').map((x) => parseInt(x, 10) || 0)
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) if ((pa[i] ?? 0) !== (pb[i] ?? 0)) return (pa[i] ?? 0) - (pb[i] ?? 0)
+  return 0
+}
+/** 首次运行时安装并启用内置插件；之后只在内置版本更新时升级（用户卸载过的不再装回） */
+async function seedBundledPlugins() {
+  const seeded = (config.bundledPlugins ??= {})
+  let changed = false
+  for (const id of BUNDLED_PLUGINS) {
+    const src = path.join(bundledPluginsDir(), id)
+    let version
+    try { version = JSON.parse(await fs.readFile(path.join(src, 'manifest.json'), 'utf8')).version } catch { continue }
+    const installed = fss.existsSync(path.join(pluginsDir(), id))
+    try {
+      if (!(id in seeded)) {
+        if (!installed) {
+          await plugins.install(src)
+          const s = (config.settings ??= {})
+          s.enabledPlugins = [...(Array.isArray(s.enabledPlugins) ? s.enabledPlugins : []).filter((x) => x !== id), id]
+        }
+      } else if (installed && cmpVersion(version, seeded[id]) > 0) {
+        await plugins.install(src, true)
+      } else continue
+      seeded[id] = version
+      changed = true
+    } catch (e) { console.error(`[bundled plugin ${id}]`, e) }
+  }
+  if (changed) saveConfig()
+}
 const broadcastPlugins = () => BrowserWindow.getAllWindows().forEach((w) => { if (!w.isDestroyed()) w.webContents.send('plugins:changed') })
 
 // ---------------------------------------------------------------- 每窗口 vault 状态
@@ -719,8 +752,9 @@ function registerIpc() {
 }
 
 // ---------------------------------------------------------------- 启动
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
   loadConfig()
+  await seedBundledPlugins()
   // dnote://f/<绝对路径>：在预览中加载 vault 里的本地图片
   protocol.handle('dnote', async (req) => {
     const u = new URL(req.url)

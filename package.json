@@ -41,7 +41,13 @@
     },
     "directories": {
       "output": "release"
-    }
+    },
+    "extraResources": [
+      {
+        "from": "examples/plugins/json-tools",
+        "to": "bundled-plugins/json-tools"
+      }
+    ]
   },
   "dependencies": {
     "@codemirror/autocomplete": "^6.20.4",

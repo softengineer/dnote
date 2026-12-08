@@ -32,6 +32,8 @@ Plugins let you add your own menus, commands and hotkeys to DNotes without chang
 - access files outside the vault through the API
 - override built-in hotkeys
 
+**Built-in plugin.** Release builds ship **JSON Tools** (Tools → JSON → Format / Minify / Validate). It is installed and enabled on first run, upgraded automatically when a newer app version bundles a newer version, and can be disabled or removed like any other plugin. Once removed, it is not reinstalled.
+
 **Trust model.** Plugin code runs with the same permissions as the DNotes UI, so it can read and write any file in the current vault. Only install plugins from sources you trust. This is why new plugins start **disabled**, and DNotes asks for confirmation the first time you enable one.
 
 ---

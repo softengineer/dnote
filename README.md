@@ -18,7 +18,7 @@ A lightweight Markdown notes / journal app (Electron + Vite + React) that keeps 
 - **Languages**: UI available in Simplified Chinese (default) and English; switch instantly in Settings → Appearance → Interface language
 - **Themes**: follow system / Light / Dark / Paper / Solarized / Nord / Dracula / Gruvbox, plus custom CSS to override variables
 - **Fonts**: separate UI, body, and monospace fonts (system fonts are listed); adjustable font size / line height / line width, Ctrl+= / Ctrl+- for quick zoom
-- **Plugins**: add your own menus (e.g. a **Tools** menu), commands and hotkeys that act on the editor or vault, without changing the app; install from a folder or zip and enable/remove in Settings → Plugins. See [docs/plugins.md](docs/plugins.md) for how to write one, and [examples/plugins](examples/plugins) for samples
+- **Plugins**: add your own menus (e.g. a **Tools** menu), commands and hotkeys that act on the editor or vault, without changing the app; install from a folder or zip and enable/remove in Settings → Plugins. A **JSON Tools** plugin (Tools → JSON → Format / Minify / Validate) ships with the app and is enabled by default. See [docs/plugins.md](docs/plugins.md) for how to write one, and [examples/plugins](examples/plugins) for samples
 
 Git authentication uses your system git config directly (SSH key / credential helper) — if you can push from the command line, it works.
 

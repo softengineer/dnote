@@ -1,0 +1,17 @@
+{
+  "id": "json-tools",
+  "name": "JSON Tools",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "description": "Format, minify and validate JSON in the editor.",
+  "author": "DNotes",
+  "main": "main.js",
+  "commands": [
+    { "id": "format", "title": { "en": "Format JSON", "zh": "格式化 JSON" }, "key": "Mod-Alt-j", "editor": true },
+    { "id": "minify", "title": { "en": "Minify JSON", "zh": "压缩 JSON" }, "editor": true },
+    { "id": "validate", "title": { "en": "Validate JSON", "zh": "校验 JSON" }, "editor": true }
+  ],
+  "menus": [
+    { "menu": "tools", "submenu": { "en": "JSON", "zh": "JSON" }, "items": ["format", "minify", "-", "validate"] }
+  ]
+}

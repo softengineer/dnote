@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Files, Search, CalendarDays, GitBranch, Settings as SettingsIcon, ArrowUpDown, PanelLeft, ChevronsUpDown, ChevronsLeft, ChevronsRight, Tags, Inbox } from 'lucide-react'
-import type { GitStatus, Settings, TagIndex, TreeNode, VaultInfo, ViewMode } from './types'
+import type { GitStatus, PluginManifest, Settings, TagIndex, TreeNode, VaultInfo, ViewMode } from './types'
 import { DEFAULT_SETTINGS, applySettings, localizeDefaults, renderTemplate } from './lib/settings'
 import { formatDate } from './lib/date'
 import { basename, dirname, fileUrl, isImage, isMarkdown, join, relative, sanitizeName, stem } from './lib/paths'
@@ -19,7 +19,8 @@ import { addTags } from './lib/tags'
 import TabBar from './components/TabBar'
 import QuickSwitcher from './components/QuickSwitcher'
 import CommandPalette, { type PaletteItem } from './components/CommandPalette'
-import { COMMANDS, buildMenuTemplate, isEnabled, keyLabel, paletteLabel, runCommand, type AppActions, type CmdCtx } from './lib/commands'
+import { allCommands, buildMenuTemplate, isEnabled, keyLabel, matchKey, paletteLabel, pluginCommands, registryVersion, runCommand, type AppActions, type CmdCtx } from './lib/commands'
+import { bumpPlugins, loadPlugins } from './lib/plugins'
 import { listHeadings } from './lib/editorCommands'
 import SettingsModal from './components/SettingsModal'
 import Welcome from './components/Welcome'
@@ -80,6 +81,8 @@ export default function App() {
   tabsRef.current = tabs
   const activeRef = useRef(activeId)
   activeRef.current = activeId
+  const [pluginList, setPluginList] = useState<{ plugins: PluginManifest[]; errors: { id: string; error: string }[] }>({ plugins: [], errors: [] })
+  const [regVer, setRegVer] = useState(0)
   const settingsRef = useRef(settings)
   settingsRef.current = settings
   const saveTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>())
@@ -114,6 +117,20 @@ export default function App() {
     })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+
+  // ------------------------------------------------------------ 插件
+  const refreshPlugins = () => window.api.plugins.list().then(setPluginList).catch((e) => toast(String(e.message ?? e), 'error'))
+  useEffect(() => {
+    refreshPlugins()
+    return window.api.onPluginsChanged(() => refreshPlugins())
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+  const enabledSig = settings.enabledPlugins.join('|')
+  useEffect(() => {
+    loadPlugins(pluginList.plugins, settingsRef.current.enabledPlugins)
+    setRegVer(registryVersion())
+  }, [pluginList, enabledSig])
+  const reloadPlugins = async () => { bumpPlugins(); await refreshPlugins(); toast(tr('pluginReloaded')) }
 
   useEffect(() => {
     applySettings(settings)
@@ -673,17 +690,28 @@ export default function App() {
       const i = ts.findIndex((x) => x.id === activeRef.current)
       setActiveId(ts[(i + d + ts.length) % ts.length].id)
     },
+    newNote: () => createNote(),
+    dailyNote: () => openDaily(new Date()),
+    newScratch: () => newScratch(),
+    save: () => { const cur = curTab(); if (cur) saveTab(cur.id) },
+    closeTab: () => { const cur = curTab(); if (cur) closeTab(cur.id) },
+    reopenTab: () => { const p = closedStack.current.pop(); if (p) openFile(p, { newTab: true }) },
+    openFolder: async () => { const p = await window.api.pickVault(); if (p) openVault(p) },
+    openFolderInNewWindow: async () => { const p = await window.api.pickVault(); if (p) window.api.newWindow(p) },
+    closeVault: () => closeVault(),
+    gitSync: () => runGit('sync'),
+    settings: () => setShowSettings(true),
   }
   const cmdCtx = (): CmdCtx => {
     const cur = curTab()
-    return { hasEditor: cur?.kind === 'md', hasVault: !!vault, mode: cur?.kind === 'md' ? cur.mode : null, sideHidden, settings: settingsRef.current, actions }
+    return { hasEditor: cur?.kind === 'md', hasTab: !!cur, hasVault: !!vault, filePath: cur?.path ?? null, mode: cur?.kind === 'md' ? cur.mode : null, sideHidden, settings: settingsRef.current, actions }
   }
   function openPalette() {
     const ctx = cmdCtx()
     const mac = navigator.platform.startsWith('Mac')
     setPalette({
       placeholder: tr('palettePlaceholder'),
-      items: COMMANDS.filter((c) => !c.role && isEnabled(c, ctx)).map((c) => ({ id: c.id, label: paletteLabel(c), hint: c.key && keyLabel(c.key, mac) })),
+      items: allCommands().filter((c) => !c.role && isEnabled(c, ctx)).map((c) => ({ id: c.id, label: paletteLabel(c), hint: c.key && !c.keyDisabled ? keyLabel(c.key, mac) : undefined })),
       onPick: (id) => runCommand(id, cmdCtx()),
     })
   }
@@ -703,7 +731,7 @@ export default function App() {
   useEffect(() => window.api.onMenuCommand((id) => menuCmd.current(id)), [])
   // 状态变化时把菜单（勾选/可用状态、语言）推给主进程
   const menuSig = [settings.language, settings.showToolbar, settings.showLineNumbers, settings.wordWrap, settings.showMenuBar,
-    sideHidden, active?.id, active?.kind, active?.mode, !!vault, ready, !!editorViews[active?.id ?? '']].join('|')
+    sideHidden, active?.id, active?.kind, active?.mode, !!vault, ready, !!editorViews[active?.id ?? ''], regVer].join('|')
   useEffect(() => {
     if (!ready) return
     const h = setTimeout(() => { window.api.setAppMenu(buildMenuTemplate(cmdCtx()), settingsRef.current.showMenuBar).catch(() => {}) }, 100)
@@ -715,6 +743,9 @@ export default function App() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented || !vault) return
+      // 插件快捷键（编辑器内置按键已先处理；与内置命令冲突的已被禁用）
+      const pc = pluginCommands().find((c) => c.key && !c.keyDisabled && matchKey(e, c.key, navigator.platform.startsWith('Mac')))
+      if (pc) { e.preventDefault(); runCommand(pc.id, cmdCtx()); return }
       const mod = e.ctrlKey || e.metaKey
       if (!mod) return
       const k = e.key.toLowerCase()
@@ -1015,7 +1046,7 @@ ${t('switchVault')}`} onClick={vaultMenu}>
         />
       )}
       {palette && <CommandPalette {...palette} onClose={() => setPalette(null)} />}
-      {showSettings && <SettingsModal settings={settings} onChange={setSettings} onClose={() => setShowSettings(false)} />}
+      {showSettings && <SettingsModal settings={settings} onChange={setSettings} onClose={() => setShowSettings(false)} plugins={pluginList} onReloadPlugins={reloadPlugins} />}
       <DialogHost />
       <ToastHost />
     </div>

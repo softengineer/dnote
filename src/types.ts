@@ -57,6 +57,7 @@ export interface Settings {
   gitPullOnOpen: boolean
   gitCommitMessage: string
   sidebarWidth: number
+  enabledPlugins: string[] // 已启用的插件 id
 }
 
 export interface MenuItem { id?: string; label?: string; enabled?: boolean; checked?: boolean; type?: 'separator' }
@@ -106,9 +107,33 @@ export interface Api {
     show(hash: string, file: string): Promise<string>
     abortRebase(): Promise<GitStatus>
   }
+  plugins: {
+    list(): Promise<{ plugins: PluginManifest[]; errors: { id: string; error: string }[] }>
+    openDir(): Promise<void>
+    pick(kind: 'dir' | 'zip'): Promise<string | null>
+    install(src: string, overwrite?: boolean): Promise<PluginInstallResult>
+    remove(id: string): Promise<void>
+    getData(id: string): Promise<unknown>
+    setData(id: string, data: unknown): Promise<void>
+  }
+  onPluginsChanged(cb: () => void): () => void
   onVaultChanged(cb: (paths: string[]) => void): () => void
   onCapture(cb: () => void): () => void
 }
+
+// ---- 插件（manifest 由主进程 electron/plugins.cjs 校验）
+export type PluginTitle = string | Partial<Record<'zh' | 'en', string>>
+export interface PluginCommandDef { id: string; title: PluginTitle; key?: string; editor: boolean }
+export interface PluginMenuDef { menu: 'file' | 'edit' | 'selection' | 'find' | 'view' | 'goto' | 'tools'; submenu?: PluginTitle; items: string[] }
+export interface PluginManifest {
+  id: string; name: string; version: string; apiVersion: number; main: string
+  description: string; author: string
+  commands: PluginCommandDef[]; menus: PluginMenuDef[]
+  mtime: number
+}
+export type PluginInstallResult =
+  | { conflict: true; id: string; name: string; version: string; installedVersion: string }
+  | { conflict: false; manifest: PluginManifest }
 
 export interface Session { tabs: { path: string; mode: ViewMode }[]; active: string | null; sidebar?: string }
 

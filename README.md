@@ -18,6 +18,7 @@ A lightweight Markdown notes / journal app (Electron + Vite + React) that keeps 
 - **Languages**: UI available in Simplified Chinese (default) and English; switch instantly in Settings → Appearance → Interface language
 - **Themes**: follow system / Light / Dark / Paper / Solarized / Nord / Dracula / Gruvbox, plus custom CSS to override variables
 - **Fonts**: separate UI, body, and monospace fonts (system fonts are listed); adjustable font size / line height / line width, Ctrl+= / Ctrl+- for quick zoom
+- **Plugins**: add your own menus (e.g. a **Tools** menu), commands and hotkeys that act on the editor or vault, without changing the app; install from a folder or zip and enable/remove in Settings → Plugins. See [docs/plugins.md](docs/plugins.md) for how to write one, and [examples/plugins](examples/plugins) for samples
 
 Git authentication uses your system git config directly (SSH key / credential helper) — if you can push from the command line, it works.
 
@@ -70,6 +71,7 @@ Tools: `list_notes`, `read_note`, `search_notes`, `list_tags`, `notes_by_tag` (r
 
 ```
 electron/main.cjs     main process: vault/file I/O (restricted to the vault), file watching, full-text search, Git, font list
+electron/plugins.cjs  plugin discovery, manifest validation, install (folder/zip) / remove
 electron/preload.cjs  exposes window.api via contextBridge
 src/App.tsx           app state: tabs, sidebar, shortcuts, autosave, Git sync
 src/components/       Editor / Preview / FileTree / SearchPanel / CalendarPanel / GitPanel / TabBar / QuickSwitcher / SettingsModal

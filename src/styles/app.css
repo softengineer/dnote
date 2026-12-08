@@ -329,6 +329,12 @@ button.status-item:hover { background: var(--bg-hover); color: var(--text); }
 .hint { color: var(--text-faint); font-size: 0.9em; }
 .keys { border-collapse: collapse; width: 100%; }
 .keys td { padding: 7px 4px; border-bottom: 1px solid var(--border); }
+.plugin-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 6px; }
+.plugin-row .setting-label { width: auto; flex: 1; min-width: 0; }
+.plugin-row .setting-control { flex: 0 0 auto; }
+.plugin-control { align-items: center; gap: 12px; }
+.plugin-control .switch { display: flex; align-items: center; gap: 6px; cursor: pointer; white-space: nowrap; }
+.setting-label .desc.warn { color: var(--danger); }
 
 /* ---------- 欢迎页 */
 .welcome { height: 100%; display: flex; align-items: center; justify-content: center; background: var(--bg-secondary); }

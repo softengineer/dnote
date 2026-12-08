@@ -41,6 +41,7 @@ export const DEFAULT_SETTINGS: Settings = {
   gitPullOnOpen: true,
   gitCommitMessage: 'vault backup: {{date:YYYY-MM-DD HH:mm:ss}}',
   sidebarWidth: 260,
+  enabledPlugins: [],
 }
 
 type Lang = Settings['language']

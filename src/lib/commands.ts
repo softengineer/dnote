@@ -30,20 +30,35 @@ export interface AppActions {
   gotoHeading(): void
   findInFiles(): void
   cycleTab(d: 1 | -1): void
+  newNote(): void
+  dailyNote(): void
+  newScratch(): void
+  save(): void
+  closeTab(): void
+  reopenTab(): void
+  openFolder(): void
+  openFolderInNewWindow(): void
+  closeVault(): void
+  gitSync(): void
+  settings(): void
 }
 
 export interface CmdCtx {
   hasEditor: boolean // 当前标签是可编辑的 Markdown
+  hasTab: boolean
   hasVault: boolean
+  filePath: string | null // 当前标签的 vault 相对路径
   mode: ViewMode | null
   sideHidden: boolean
   settings: Settings
   actions: AppActions
 }
 
+type Label = I18nKey | (() => string) // 内置命令用 i18n key；插件命令用函数（随语言取 manifest 里的标题）
+
 export interface Command {
   id: string
-  label: I18nKey
+  label: Label
   /** CodeMirror 格式快捷键（如 'Mod-Shift-l'），菜单里显示 */
   key?: string
   /** 编辑器命令：为 true 时把 key 加入编辑器 keymap（已有 keymap 处理的设为 false） */
@@ -54,6 +69,8 @@ export interface Command {
   checked?: (ctx: CmdCtx) => boolean
   radio?: boolean
   enabled?: (ctx: CmdCtx) => boolean
+  /** 插件命令：快捷键与内置命令冲突，已忽略 */
+  keyDisabled?: boolean
 }
 
 const ed = (id: string, label: I18nKey, cm: CmCmd, key?: string, bind = true): Command => ({ id, label, cm, key, bind })
@@ -66,6 +83,20 @@ const mode = (m: ViewMode, label: I18nKey): Command =>
   app('view.mode.' + m, label, (c) => c.actions.setMode(m), undefined, { radio: true, checked: (c) => c.mode === m, enabled: (c) => c.hasEditor || c.mode != null })
 
 export const COMMANDS: Command[] = [
+  // ---- File
+  app('file.newNote', 'newNote', (c) => c.actions.newNote(), 'Mod-n'),
+  app('file.daily', 'todayNote', (c) => c.actions.dailyNote(), 'Mod-Shift-d'),
+  app('file.scratch', 'key_scratch', (c) => c.actions.newScratch(), 'Mod-Shift-n'),
+  app('file.save', 'key_save', (c) => c.actions.save(), 'Mod-s', { enabled: (c) => c.hasEditor }),
+  app('file.closeTab', 'key_closeTab', (c) => c.actions.closeTab(), 'Mod-w', { enabled: (c) => c.hasTab }),
+  app('file.reopenTab', 'key_reopenTab', (c) => c.actions.reopenTab(), 'Mod-Shift-t'),
+  app('file.openFolder', 'openOtherFolder', (c) => c.actions.openFolder(), undefined, { enabled: () => true }),
+  app('file.openFolderWindow', 'openVaultInNewWindow', (c) => c.actions.openFolderInNewWindow(), undefined, { enabled: () => true }),
+  app('file.closeVault', 'closeVault', (c) => c.actions.closeVault()),
+  app('file.gitSync', 'gitSync', (c) => c.actions.gitSync(), 'Mod-Shift-g'),
+  app('file.settings', 'settings', (c) => c.actions.settings(), 'Mod-,'),
+  role('file.closeWindow', 'cmd_closeWindow', 'close'),
+  role('file.exit', 'cmd_exit', 'quit'),
   // ---- Edit
   ed('edit.undo', 'cmd_undo', undo, 'Mod-z', false),
   ed('edit.redo', 'cmd_redo', redo, 'Mod-Shift-z', false),
@@ -140,13 +171,17 @@ export const COMMANDS: Command[] = [
   app('goto.prevTab', 'cmd_prevTab', (c) => c.actions.cycleTab(-1), 'Mod-Shift-Tab'),
   app('goto.palette', 'cmd_commandPalette', (c) => c.actions.palette(), 'Mod-Shift-p'),
 ]
-const byId = new Map(COMMANDS.map((c) => [c.id, c]))
-export const getCommand = (id: string) => byId.get(id)
+export const labelOf = (l: Label) => (typeof l === 'function' ? l() : t(l))
 
 // ---- 菜单结构
-type Entry = string | '-' | { sub: I18nKey; items: Entry[] }
-export const MENUS: { label: I18nKey; items: Entry[] }[] = [
-  { label: 'menu_edit', items: [
+type Entry = string | '-' | { sub: Label; items: Entry[] }
+export type MenuId = 'file' | 'edit' | 'selection' | 'find' | 'view' | 'goto' | 'tools'
+export const MENUS: { id: MenuId; label: I18nKey; items: Entry[] }[] = [
+  { id: 'file', label: 'menu_file', items: [
+    'file.newNote', 'file.daily', 'file.scratch', '-', 'file.save', '-', 'file.openFolder', 'file.openFolderWindow', 'file.closeVault', '-',
+    'file.gitSync', '-', 'file.settings', '-', 'file.closeTab', 'file.reopenTab', 'file.closeWindow', '-', 'file.exit',
+  ] },
+  { id: 'edit', label: 'menu_edit', items: [
     'edit.undo', 'edit.redo', 'sel.softUndo', '-', 'edit.cut', 'edit.copy', 'edit.paste', '-',
     { sub: 'menu_line', items: ['edit.indent', 'edit.unindent', '-', 'edit.moveLineUp', 'edit.moveLineDown', 'edit.duplicateLine', 'edit.deleteLine', 'edit.joinLines'] },
     { sub: 'menu_text', items: ['edit.insertLineAfter', 'edit.insertLineBefore', '-', 'edit.transpose', 'edit.trimTrailing'] },
@@ -154,34 +189,96 @@ export const MENUS: { label: I18nKey; items: Entry[] }[] = [
     { sub: 'menu_case', items: ['edit.upper', 'edit.lower', 'edit.titleCase', 'edit.swapCase'] },
     { sub: 'menu_permute', items: ['edit.sortLines', 'edit.sortLinesCase', 'edit.reverseLines', 'edit.uniqueLines'] },
   ] },
-  { label: 'menu_selection', items: [
+  { id: 'selection', label: 'menu_selection', items: [
     'sel.splitLines', 'sel.addAbove', 'sel.addBelow', '-', 'sel.single', 'edit.selectAll', '-',
     'sel.line', 'sel.word', 'sel.paragraph', 'sel.scope', '-', 'sel.allOccurrences',
   ] },
-  { label: 'menu_find', items: [
+  { id: 'find', label: 'menu_find', items: [
     'find.find', 'find.next', 'find.prev', '-', 'find.replace', 'find.replaceNext', 'find.replaceAll', '-',
     'find.useSelection', '-', 'find.inFiles',
   ] },
-  { label: 'menu_view', items: [
+  { id: 'view', label: 'menu_view', items: [
     'view.sidebar', 'view.toolbar', 'view.menuBar', '-',
     { sub: 'menu_mode', items: ['view.mode.edit', 'view.mode.split', 'view.mode.preview'] }, 'view.togglePreview', '-',
     'view.lineNumbers', 'view.wordWrap', '-',
     { sub: 'menu_fold', items: ['view.fold', 'view.unfold', '-', 'view.foldAll', 'view.unfoldAll'] }, '-',
     'view.zoomIn', 'view.zoomOut', 'view.zoomReset', '-', 'view.fullscreen',
   ] },
-  { label: 'menu_goto', items: [
+  { id: 'goto', label: 'menu_goto', items: [
     'goto.anything', 'goto.heading', 'goto.line', '-', 'goto.bracket', '-', 'goto.nextTab', 'goto.prevTab', '-', 'goto.palette',
   ] },
+  // 工具菜单只放插件命令，没有插件时不显示
+  { id: 'tools', label: 'menu_tools', items: [] },
 ]
 
+// ---- 动态注册表：内置命令 + 插件命令（插件启用/禁用/重载时整体替换）
+export interface MenuContrib { menu: MenuId; submenu?: () => string; items: string[] }
+let pluginCmds: Command[] = []
+let contribs: MenuContrib[] = []
+let byId = new Map<string, Command>()
 /** 命令所在的顶层菜单，用于命令面板显示“视图: 编辑”这样的标签 */
-const menuOf = new Map<string, I18nKey>()
-const walk = (items: Entry[], top: I18nKey) => items.forEach((e) => {
-  if (typeof e === 'string') menuOf.set(e, top)
-  else walk(e.items, top)
-})
-MENUS.forEach((m) => walk(m.items, m.label))
-export const paletteLabel = (c: Command) => (menuOf.has(c.id) ? t(menuOf.get(c.id)!) + ': ' : '') + t(c.label)
+let menuOf = new Map<string, I18nKey>()
+let version = 0
+
+/** 某个顶层菜单的最终条目：内置条目 + 插件贡献（各自以分隔线隔开） */
+function menuItems(m: (typeof MENUS)[number]): Entry[] {
+  const out: Entry[] = [...m.items]
+  for (const c of contribs.filter((x) => x.menu === m.id)) {
+    if (out.length) out.push('-')
+    if (c.submenu) out.push({ sub: c.submenu, items: c.items })
+    else out.push(...c.items)
+  }
+  return out
+}
+
+function rebuild() {
+  byId = new Map([...COMMANDS, ...pluginCmds].map((c) => [c.id, c]))
+  menuOf = new Map()
+  const walk = (items: Entry[], top: I18nKey) => items.forEach((e) => {
+    if (typeof e === 'string') { if (e !== '-') menuOf.set(e, top) }
+    else walk(e.items, top)
+  })
+  MENUS.forEach((m) => walk(menuItems(m), m.label))
+  version++
+}
+rebuild()
+
+export function setPluginCommands(cmds: Command[], menus: MenuContrib[]) {
+  pluginCmds = cmds
+  contribs = menus
+  rebuild()
+}
+export const getCommand = (id: string) => byId.get(id)
+export const allCommands = () => [...COMMANDS, ...pluginCmds]
+export const pluginCommands = () => pluginCmds
+/** 注册表版本号：变化时需要重建原生菜单 */
+export const registryVersion = () => version
+export const paletteLabel = (c: Command) => (menuOf.has(c.id) ? t(menuOf.get(c.id)!) + ': ' : '') + labelOf(c.label)
+
+/** 内置命令已占用的快捷键（规范化后），插件快捷键与之冲突时被忽略 */
+const normKey = (key: string) => key.split('-').map((x, i, a) => (i === a.length - 1 ? x.toLowerCase() : x === 'Cmd' ? 'Meta' : x)).sort().join('-')
+const builtinKeys = new Set(COMMANDS.filter((c) => c.key).map((c) => normKey(c.key!)))
+export const isBuiltinKey = (key: string) => builtinKeys.has(normKey(key))
+
+/** CodeMirror 格式快捷键（'Mod-Alt-j'）是否匹配键盘事件 */
+export function matchKey(e: KeyboardEvent, key: string, mac: boolean) {
+  const parts = key.split('-')
+  let name = parts.pop()!
+  if (name === '' && key.endsWith('-')) name = '-' // 'Mod--'
+  const want = { ctrl: false, meta: false, alt: false, shift: false }
+  for (const p of parts) {
+    if (p === 'Mod') want[mac ? 'meta' : 'ctrl'] = true
+    else if (p === 'Ctrl') want.ctrl = true
+    else if (p === 'Meta' || p === 'Cmd') want.meta = true
+    else if (p === 'Alt') want.alt = true
+    else if (p === 'Shift') want.shift = true
+  }
+  if (e.ctrlKey !== want.ctrl || e.metaKey !== want.meta || e.altKey !== want.alt || e.shiftKey !== want.shift) return false
+  // 字母/数字按物理键比较（Alt/Shift 会改变 e.key）
+  if (/^[a-z]$/i.test(name)) return e.code === 'Key' + name.toUpperCase()
+  if (/^[0-9]$/.test(name)) return e.code === 'Digit' + name
+  return e.key.toLowerCase() === name.toLowerCase()
+}
 
 /** 'Mod-Shift-l' → 'CmdOrCtrl+Shift+L'（Electron accelerator，仅用于显示） */
 export function toAccelerator(key: string) {
@@ -223,14 +320,16 @@ export interface MenuTpl {
 export function buildMenuTemplate(ctx: CmdCtx): MenuTpl[] {
   const conv = (e: Entry): MenuTpl => {
     if (e === '-') return { type: 'separator' }
-    if (typeof e !== 'string') return { label: t(e.sub), submenu: e.items.map(conv) }
+    if (typeof e !== 'string') return { label: labelOf(e.sub), submenu: e.items.map(conv) }
     const c = byId.get(e)!
-    if (c.role) return { role: c.role, label: t(c.label) }
+    if (c.role) return { role: c.role, label: labelOf(c.label) }
     return {
-      id: c.id, label: t(c.label), enabled: isEnabled(c, ctx),
-      ...(c.key && { accelerator: toAccelerator(c.key) }),
+      id: c.id, label: labelOf(c.label), enabled: isEnabled(c, ctx),
+      ...(c.key && !c.keyDisabled && { accelerator: toAccelerator(c.key) }),
       ...(c.checked && { type: c.radio ? 'radio' : 'checkbox', checked: c.checked(ctx) }),
     }
   }
-  return MENUS.map((m) => ({ label: t(m.label), submenu: m.items.map(conv) }))
+  return MENUS.map((m) => ({ label: t(m.label), items: menuItems(m) }))
+    .filter((m) => m.items.length)
+    .map((m) => ({ label: m.label, submenu: m.items.map(conv) }))
 }

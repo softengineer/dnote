@@ -51,6 +51,20 @@ contextBridge.exposeInMainWorld('api', {
     abortRebase: () => call('git:abortRebase'),
   },
 
+  plugins: {
+    list: () => call('plugins:list'),
+    openDir: () => call('plugins:openDir'),
+    pick: (kind) => call('plugins:pick', kind),
+    install: (src, overwrite) => call('plugins:install', src, overwrite),
+    remove: (id) => call('plugins:remove', id),
+    getData: (id) => call('plugins:getData', id),
+    setData: (id, data) => call('plugins:setData', id, data),
+  },
+  onPluginsChanged: (cb) => {
+    const h = () => cb()
+    ipcRenderer.on('plugins:changed', h)
+    return () => ipcRenderer.removeListener('plugins:changed', h)
+  },
   onVaultChanged: (cb) => {
     const h = (_e, paths) => cb(paths)
     ipcRenderer.on('vault:changed', h)

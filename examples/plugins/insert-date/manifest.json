@@ -1,0 +1,15 @@
+{
+  "id": "insert-date",
+  "name": "Insert Date",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "description": "Insert the current date or time at the cursor.",
+  "main": "main.js",
+  "commands": [
+    { "id": "date", "title": { "en": "Insert Date", "zh": "插入日期" }, "key": "Alt-Shift-d", "editor": true },
+    { "id": "time", "title": { "en": "Insert Time", "zh": "插入时间" }, "editor": true }
+  ],
+  "menus": [
+    { "menu": "tools", "items": ["date", "time"] }
+  ]
+}

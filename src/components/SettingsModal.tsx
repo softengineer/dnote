@@ -1,16 +1,87 @@
 import { useEffect, useState } from 'react'
 import { X } from 'lucide-react'
-import type { Settings } from '../types'
+import type { PluginManifest, Settings } from '../types'
 import { THEMES, defaultSettingsFor, localizeDefaults } from '../lib/settings'
 import { LANGUAGES, t, type I18nKey } from '../lib/i18n'
+import { isBuiltinKey, keyLabel } from '../lib/commands'
+import { titleOf } from '../lib/plugins'
+import { confirm, toast } from './Dialog'
 
 interface Props {
   settings: Settings
   onChange: (s: Settings) => void
   onClose: () => void
+  plugins: { plugins: PluginManifest[]; errors: { id: string; error: string }[] }
+  onReloadPlugins: () => void
 }
 
-const SECTIONS = ['appearance', 'fonts', 'editor', 'journal', 'git', 'keys'] as const
+const SECTIONS = ['appearance', 'fonts', 'editor', 'journal', 'git', 'plugins', 'keys'] as const
+const PLUGIN_GUIDE_URL = 'https://github.com/softengineer/dnote/blob/main/docs/plugins.md'
+const mac = navigator.platform.startsWith('Mac')
+const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e))
+
+/** 设置 → 插件：安装（文件夹/zip）、启用、卸载、重新加载 */
+function PluginsSection({ s, onChange, list, onReload }: { s: Settings; onChange: (s: Settings) => void; list: Props['plugins']; onReload: () => void }) {
+  const enabled = new Set(s.enabledPlugins)
+  const setEnabled = async (p: PluginManifest, on: boolean) => {
+    if (on && !(await confirm(t('pluginEnableTitle', { name: p.name }), t('pluginEnableWarning')))) return
+    onChange({ ...s, enabledPlugins: on ? [...s.enabledPlugins.filter((x) => x !== p.id), p.id] : s.enabledPlugins.filter((x) => x !== p.id) })
+  }
+  const install = async (kind: 'dir' | 'zip') => {
+    try {
+      const src = await window.api.plugins.pick(kind)
+      if (!src) return
+      let r = await window.api.plugins.install(src)
+      if (r.conflict) {
+        if (!(await confirm(t('pluginReplaceTitle'), t('pluginReplace', { name: r.name, old: r.installedVersion || '?', new: r.version })))) return
+        r = await window.api.plugins.install(src, true)
+      }
+      if (!r.conflict) toast(t(enabled.has(r.manifest.id) ? 'pluginUpdated' : 'pluginInstalled', { name: r.manifest.name }))
+    } catch (e) { toast(errMsg(e), 'error') }
+  }
+  const remove = async (id: string, name: string) => {
+    if (!(await confirm(t('pluginRemoveTitle'), t('pluginRemoveConfirm', { name }), true))) return
+    try {
+      await window.api.plugins.remove(id)
+      onChange({ ...s, enabledPlugins: s.enabledPlugins.filter((x) => x !== id) })
+      toast(t('pluginRemoved', { name }))
+    } catch (e) { toast(errMsg(e), 'error') }
+  }
+  return <>
+    <p className="hint">{t('pluginsDesc')}</p>
+    <div className="plugin-actions">
+      <button className="btn primary" onClick={() => install('dir')}>{t('pluginInstallDir')}</button>
+      <button className="btn" onClick={() => install('zip')}>{t('pluginInstallZip')}</button>
+      <button className="btn" onClick={() => window.api.plugins.openDir()}>{t('pluginOpenDir')}</button>
+      <button className="btn" onClick={onReload}>{t('pluginReload')}</button>
+      <button className="btn" onClick={() => window.api.openExternal(PLUGIN_GUIDE_URL)}>{t('pluginGuide')}</button>
+    </div>
+    {!list.plugins.length && !list.errors.length && <p className="hint">{t('pluginEmpty')}</p>}
+    {list.plugins.map((p) => {
+      const conflicts = p.commands.filter((c) => c.key && isBuiltinKey(c.key))
+      return (
+        <div key={p.id} className="setting-row plugin-row">
+          <div className="setting-label">
+            <div>{p.name} <span className="hint">v{p.version}{p.author && ' · ' + p.author}</span></div>
+            {p.description && <div className="desc">{p.description}</div>}
+            <div className="desc">{p.commands.map((c) => titleOf(c.title) + (c.key ? ` (${keyLabel(c.key, mac)})` : '')).join(' · ')}</div>
+            {conflicts.length > 0 && <div className="desc warn">{t('pluginKeyConflict', { keys: conflicts.map((c) => keyLabel(c.key!, mac)).join(', ') })}</div>}
+          </div>
+          <div className="setting-control plugin-control">
+            <label className="switch"><input type="checkbox" checked={enabled.has(p.id)} onChange={(e) => setEnabled(p, e.target.checked)} /> {t('pluginEnabled')}</label>
+            <button className="btn danger" onClick={() => remove(p.id, p.name)}>{t('pluginRemove')}</button>
+          </div>
+        </div>
+      )
+    })}
+    {list.errors.map((x) => (
+      <div key={x.id} className="setting-row plugin-row">
+        <div className="setting-label"><div>{x.id} <span className="hint">{t('pluginBroken')}</span></div><div className="desc warn">{x.error}</div></div>
+        <div className="setting-control plugin-control"><button className="btn danger" onClick={() => remove(x.id, x.id)}>{t('pluginRemove')}</button></div>
+      </div>
+    ))}
+  </>
+}
 const secName = (x: (typeof SECTIONS)[number]) => t(`sec_${x}` as I18nKey)
 
 let fontCache: string[] | null = null
@@ -47,7 +118,7 @@ function Num({ value, onChange, min, max, step = 1, suffix }: { value: number; o
   )
 }
 
-export default function SettingsModal({ settings: s, onChange, onClose }: Props) {
+export default function SettingsModal({ settings: s, onChange, onClose, plugins, onReloadPlugins }: Props) {
   const [tab, setTab] = useState<(typeof SECTIONS)[number]>('appearance')
   const [fonts, setFonts] = useState<string[]>(fontCache ?? [])
   const set = <K extends keyof Settings>(k: K, v: Settings[K]) => onChange({ ...s, [k]: v })
@@ -135,6 +206,8 @@ export default function SettingsModal({ settings: s, onChange, onClose }: Props)
             <p className="hint">{t('gitAuthHint')}</p>
           </>}
 
+          {tab === 'plugins' && <PluginsSection s={s} onChange={onChange} list={plugins} onReload={onReloadPlugins} />}
+
           {tab === 'keys' && (
             <table className="keys">
               <tbody>
@@ -146,12 +219,14 @@ export default function SettingsModal({ settings: s, onChange, onClose }: Props)
                   ['Ctrl+Shift+T', t('key_reopenTab')], ['Ctrl+B', t('key_sidebar')], ['Ctrl+Shift+G', t('key_gitSync')],
                   ['Ctrl+= / Ctrl+- / Ctrl+0', t('key_zoom')], ['Ctrl+Shift+B / Ctrl+I / K', t('key_format')], ['Ctrl+,', t('key_settings')],
                 ].map(([k, d]) => <tr key={k}><td><kbd>{k}</kbd></td><td>{d}</td></tr>)}
+                {plugins.plugins.filter((p) => s.enabledPlugins.includes(p.id)).flatMap((p) => p.commands.filter((c) => c.key && !isBuiltinKey(c.key))
+                  .map((c) => <tr key={p.id + c.id}><td><kbd>{keyLabel(c.key!, mac)}</kbd></td><td>{titleOf(c.title)} <span className="hint">({p.name})</span></td></tr>))}
               </tbody>
             </table>
           )}
 
           <div className="settings-footer">
-            <button className="btn" onClick={() => onChange(defaultSettingsFor(s.language))}>{t('resetSettings')}</button>
+            <button className="btn" onClick={() => onChange({ ...defaultSettingsFor(s.language), enabledPlugins: s.enabledPlugins })}>{t('resetSettings')}</button>
           </div>
         </div>
       </div>

@@ -6,6 +6,7 @@ const fss = require('node:fs')
 const { pathToFileURL } = require('node:url')
 const chokidar = require('chokidar')
 const { simpleGit } = require('simple-git')
+const { createPlugins } = require('./plugins.cjs')
 
 const isDev = process.argv.includes('--dev')
 const DEV_URL = 'http://127.0.0.1:5173'
@@ -59,12 +60,12 @@ process.env.GIT_TERMINAL_PROMPT = '0' // 不允许 git 卡在交互式密码输�
 if (process.platform === 'linux') app.commandLine.appendSwitch('enable-features', 'GlobalShortcutsPortal')
 
 protocol.registerSchemesAsPrivileged([
-  { scheme: 'dnote', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } },
+  { scheme: 'dnote', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true } },
 ])
 
 // ---------------------------------------------------------------- 配置持久化
 const configPath = () => path.join(app.getPath('userData'), 'config.json')
-let config = { vaults: [], lastVault: null, settings: {}, sessions: {} }
+let config = { vaults: [], lastVault: null, settings: {}, sessions: {}, pluginData: {} }
 function loadConfig() {
   try { config = { ...config, ...JSON.parse(fss.readFileSync(configPath(), 'utf8')) } } catch { /* 首次运行 */ }
 }
@@ -79,10 +80,17 @@ function saveConfig() {
 
 // ---------------------------------------------------------------- 主进程文案（跟随设置里的界面语言）
 const MSG = {
-  zh: { noVault: '尚未打开 vault', outside: '路径越界: ', badRegex: '正则表达式无效: ', noRemote: '未配置远程仓库', noDir: '目录不存在: ', exists: '目标已存在: ', pickVault: '选择或新建 vault 文件夹', conflictCopy: '冲突副本', detached: '当前不在任何分支上（可能有未完成的 rebase），已停止推送' },
-  en: { noVault: 'No vault is open', outside: 'Path is outside the vault: ', badRegex: 'Invalid regular expression: ', noRemote: 'No remote repository configured', noDir: 'Directory does not exist: ', exists: 'Target already exists: ', pickVault: 'Choose or create a vault folder', conflictCopy: 'conflict copy', detached: 'Not on any branch (an unfinished rebase?); push stopped' },
+  zh: { noVault: '尚未打开 vault', outside: '路径越界: ', badRegex: '正则表达式无效: ', noRemote: '未配置远程仓库', noDir: '目录不存在: ', exists: '目标已存在: ', pickVault: '选择或新建 vault 文件夹', conflictCopy: '冲突副本', detached: '当前不在任何分支上（可能有未完成的 rebase），已停止推送',
+    pluginBadId: '插件 id 无效: ', pluginBadManifest: '插件清单无效: ', pluginBadZip: 'zip 解压失败: ', pluginNoManifest: '未找到 manifest.json（应位于根目录或唯一的顶层文件夹中）', pluginAlreadyHere: '该插件已在插件目录中', pluginNotFound: '插件不存在: ', pickPluginDir: '选择插件文件夹', pickPluginZip: '选择插件 zip 文件' },
+  en: { noVault: 'No vault is open', outside: 'Path is outside the vault: ', badRegex: 'Invalid regular expression: ', noRemote: 'No remote repository configured', noDir: 'Directory does not exist: ', exists: 'Target already exists: ', pickVault: 'Choose or create a vault folder', conflictCopy: 'conflict copy', detached: 'Not on any branch (an unfinished rebase?); push stopped',
+    pluginBadId: 'Invalid plugin id: ', pluginBadManifest: 'Invalid plugin manifest: ', pluginBadZip: 'Failed to extract zip: ', pluginNoManifest: 'manifest.json not found (it must be at the root or inside a single top-level folder)', pluginAlreadyHere: 'This plugin is already in the plugins folder', pluginNotFound: 'Plugin not found: ', pickPluginDir: 'Choose a plugin folder', pickPluginZip: 'Choose a plugin zip file' },
 }
 const m = (k) => (MSG[config.settings?.language] ?? MSG.zh)[k]
+
+// ---------------------------------------------------------------- 插件
+const pluginsDir = () => path.join(app.getPath('userData'), 'plugins')
+const plugins = createPlugins(pluginsDir, m)
+const broadcastPlugins = () => BrowserWindow.getAllWindows().forEach((w) => { if (!w.isDestroyed()) w.webContents.send('plugins:changed') })
 
 // ---------------------------------------------------------------- 每窗口 vault 状态
 /** @type {Map<number, {root: string|null, watcher: any, win: BrowserWindow}>} */
@@ -604,6 +612,34 @@ function registerIpc() {
       }
     }
   })
+  // --- 插件
+  handle('plugins:list', () => plugins.list())
+  handle('plugins:openDir', async () => { await fs.mkdir(pluginsDir(), { recursive: true }); return shell.openPath(pluginsDir()) })
+  handle('plugins:pick', async (e, kind) => {
+    const zip = kind === 'zip'
+    const r = await dialog.showOpenDialog(BrowserWindow.fromWebContents(e.sender), {
+      title: m(zip ? 'pickPluginZip' : 'pickPluginDir'),
+      properties: [zip ? 'openFile' : 'openDirectory'],
+      ...(zip && { filters: [{ name: 'Zip', extensions: ['zip'] }] }),
+    })
+    return r.canceled ? null : r.filePaths[0]
+  })
+  handle('plugins:install', async (_e, src, overwrite) => {
+    const r = await plugins.install(src, !!overwrite)
+    if (!r.conflict) broadcastPlugins()
+    return r
+  })
+  handle('plugins:remove', async (_e, id) => {
+    const p = plugins.pluginPath(id)
+    if (!fss.existsSync(p)) throw new Error(m('pluginNotFound') + id)
+    await shell.trashItem(p)
+    if (Array.isArray(config.settings?.enabledPlugins)) config.settings.enabledPlugins = config.settings.enabledPlugins.filter((x) => x !== id)
+    if (config.pluginData) delete config.pluginData[id]
+    saveConfig()
+    broadcastPlugins()
+  })
+  handle('plugins:getData', (_e, id) => config.pluginData?.[id] ?? null)
+  handle('plugins:setData', (_e, id, data) => { plugins.pluginPath(id); config.pluginData = { ...config.pluginData, [id]: data }; saveConfig() })
   handle('shell:openExternal', (_e, url) => { if (/^https?:|^mailto:/.test(url)) shell.openExternal(url) })
   handle('shell:reveal', (e, rel) => shell.showItemInFolder(resolveIn(rootOf(e), rel)))
   handle('shell:openPath', (e, rel) => shell.openPath(resolveIn(rootOf(e), rel)))
@@ -686,8 +722,17 @@ function registerIpc() {
 app.whenReady().then(() => {
   loadConfig()
   // dnote://f/<绝对路径>：在预览中加载 vault 里的本地图片
-  protocol.handle('dnote', (req) => {
+  protocol.handle('dnote', async (req) => {
     const u = new URL(req.url)
+    // dnote://plugin/<id>/<file>：插件代码（动态 import，需 CORS 头）
+    if (u.host === 'plugin') {
+      const [, id = '', ...rest] = u.pathname.split('/').map((x) => decodeURIComponent(x))
+      const abs = plugins.fileOf(id, rest.join('/'))
+      if (!abs) return new Response('forbidden', { status: 403 })
+      const r = await net.fetch(pathToFileURL(abs).toString())
+      const type = /\.(m?js)$/i.test(abs) ? 'text/javascript' : /\.json$/i.test(abs) ? 'application/json' : /\.css$/i.test(abs) ? 'text/css' : 'application/octet-stream'
+      return new Response(r.body, { status: r.status, headers: { 'Content-Type': type, 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store' } })
+    }
     const abs = path.resolve(decodeURIComponent(u.pathname))
     const inVault = [...windows.values()].some((s) => s.root && !path.relative(s.root, abs).startsWith('..'))
     if (!inVault) return new Response('forbidden', { status: 403 })
@@ -696,7 +741,7 @@ app.whenReady().then(() => {
   if (!isDev) {
     session.defaultSession.webRequest.onHeadersReceived((details, cb) => {
       cb({ responseHeaders: { ...details.responseHeaders,
-        'Content-Security-Policy': ["default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: dnote: https: http:; font-src 'self' data:"] } })
+        'Content-Security-Policy': ["default-src 'self'; script-src 'self' dnote://plugin; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: dnote: https: http:; font-src 'self' data:"] } })
     })
   }
   registerIpc()

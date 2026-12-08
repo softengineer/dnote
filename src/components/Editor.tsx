@@ -63,6 +63,18 @@ export interface EditorProps {
   onScrollLine?: (line: number) => void
   onReady?: (view: EditorView) => void
   onEscape?: () => void // Esc（未被搜索/补全等消费时）
+  onCursor?: (c: CursorInfo) => void // 光标/选区变化
+}
+
+// 状态栏用的光标信息：行列均从 1 开始，col 按字符计
+export interface CursorInfo { line: number; col: number; selChars: number; ranges: number }
+
+function cursorInfo(state: EditorState): CursorInfo {
+  const sel = state.selection
+  const head = sel.main.head
+  const line = state.doc.lineAt(head)
+  const selChars = sel.ranges.reduce((n, r) => n + (r.to - r.from), 0)
+  return { line: line.number, col: head - line.from + 1, selChars, ranges: sel.ranges.length }
 }
 
 export default function Editor(props: EditorProps) {
@@ -127,7 +139,9 @@ export default function Editor(props: EditorProps) {
         history(),
         drawSelection(),
         dropCursor(),
-        rectangularSelection(),
+        // 列选择：Alt+左键拖动（CM 默认），或 Shift+右键拖动（Sublime 风格，Linux 上 Alt+拖动常被窗口管理器占用）
+        rectangularSelection({ eventFilter: (e) => (e.altKey && e.button === 0) || (e.shiftKey && e.button === 2) }),
+        EditorView.domEventHandlers({ contextmenu: (e) => { if (!e.shiftKey) return false; e.preventDefault(); return true } }),
         crosshairCursor(),
         indentOnInput(),
         bracketMatching(),
@@ -145,12 +159,16 @@ export default function Editor(props: EditorProps) {
           { key: 'Escape', run: () => { const f = propsRef.current.onEscape; f?.(); return !!f } }]),
         baseTheme,
         pasteHandler,
-        EditorView.updateListener.of((u) => { if (u.docChanged) propsRef.current.onChange(u.state.doc.toString()) }),
+        EditorView.updateListener.of((u) => {
+          if (u.docChanged) propsRef.current.onChange(u.state.doc.toString())
+          if (u.docChanged || u.selectionSet) propsRef.current.onCursor?.(cursorInfo(u.state))
+        }),
       ],
     })
     const view = new EditorView({ state, parent: host.current! })
     viewRef.current = view
     props.onReady?.(view)
+    props.onCursor?.(cursorInfo(view.state))
     return () => view.destroy()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])

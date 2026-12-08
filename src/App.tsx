@@ -7,7 +7,7 @@ import { basename, dirname, fileUrl, isImage, isMarkdown, join, relative, saniti
 import { wordCount } from './lib/markdown'
 import FormatToolbar from './components/FormatToolbar'
 import type { EditorView } from '@codemirror/view'
-import Editor from './components/Editor'
+import Editor, { type CursorInfo } from './components/Editor'
 import Preview from './components/Preview'
 import FileTree from './components/FileTree'
 import SearchPanel from './components/SearchPanel'
@@ -77,6 +77,7 @@ export default function App() {
   const [vaultNonce, setVaultNonce] = useState(0) // vault 内文件变化计数，供草稿面板刷新
 
   const [editorViews, setEditorViews] = useState<Record<string, EditorView>>({})
+  const [cursors, setCursors] = useState<Record<string, CursorInfo>>({})
   const tabsRef = useRef(tabs)
   tabsRef.current = tabs
   const activeRef = useRef(activeId)
@@ -985,6 +986,7 @@ ${t('switchVault')}`} onClick={vaultMenu}>
                         onScrollLine={t.mode === 'split' ? (line) => updateTab(t.id, { syncLine: line }) : undefined}
                         onReady={(v) => setEditorViews((m) => ({ ...m, [t.id]: v }))}
                         onEscape={() => updateTab(t.id, { mode: 'preview' })}
+                        onCursor={(c) => setCursors((m) => ({ ...m, [t.id]: c }))}
                       />
                   </div>
                   {t.mode !== 'edit' && (
@@ -1023,6 +1025,16 @@ ${t('switchVault')}`} onClick={vaultMenu}>
           <button className="status-item" onClick={() => setSideHidden((h) => !h)} title={t('toggleSidebar') + ' (Ctrl+B)'}><PanelLeft size={13} /></button>
           {active && <span className="status-item path">{active.path}</span>}
           <div className="spacer" />
+          {activeMd && activeMd.mode !== 'preview' && cursors[activeMd.id] && (() => {
+            const c = cursors[activeMd.id]
+            return (
+              <span className="status-item">
+                {t('cursorPos', { line: c.line, col: c.col })}
+                {c.ranges > 1 ? ' · ' + t('selRanges', { n: c.ranges }) : ''}
+                {c.selChars > 0 ? ' · ' + t('selChars', { n: c.selChars }) : ''}
+              </span>
+            )
+          })()}
           {activeMd && <span className="status-item">{activeMd.content !== activeMd.saved ? t('unsaved') : t('saved')}</span>}
           {activeMd && <span className="status-item">{t('wordStats', { words, chars: activeMd.content.length })}</span>}
           {git?.isRepo && (

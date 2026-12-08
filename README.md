@@ -2,7 +2,8 @@
 
 A lightweight Markdown notes / journal app (Electron + Vite + React) that keeps only the essentials: notes, daily journal, browsing, search, and Git sync.
 
-<img width="1571" height="999" alt="image" src="https://github.com/user-attachments/assets/fa26d425-eda9-41ee-8eb3-bab07f632cea" />
+<img width="1555" height="996" alt="image" src="https://github.com/user-attachments/assets/baf63da6-5e54-4b03-967a-2657266ddc72" />
+
 
 
 

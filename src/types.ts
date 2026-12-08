@@ -43,6 +43,8 @@ export interface Settings {
   autosave: boolean
   showLineNumbers: boolean
   showToolbar: boolean
+  wordWrap: boolean
+  showMenuBar: boolean
   vimMode?: boolean
   dailyFolder: string
   dailyFormat: string
@@ -66,6 +68,8 @@ export interface Api {
   saveSession(vault: string, s: Session): Promise<void>
   listFonts(): Promise<string[]>
   popupMenu(items: MenuItem[]): Promise<string | null>
+  setAppMenu(tpl: import('./lib/commands').MenuTpl[], showBar: boolean): Promise<void>
+  onMenuCommand(cb: (id: string) => void): () => void
   openExternal(url: string): Promise<void>
   reveal(rel: string): Promise<void>
   openPath(rel: string): Promise<void>

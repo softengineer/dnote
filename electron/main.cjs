@@ -151,6 +151,7 @@ function createWindow(vaultPath) {
   const state = { root: null, watcher: null, win, pendingVault: vaultPath ?? null }
   const id = win.webContents.id
   windows.set(id, state)
+  win.on('focus', () => { if (process.platform === 'darwin' && state.menu) Menu.setApplicationMenu(state.menu) })
   win.on('closed', () => {
     state.watcher?.close()
     windows.delete(id)
@@ -574,6 +575,35 @@ function registerIpc() {
       callback: () => setTimeout(() => resolve(picked), 0),
     })
   }))
+  // 应用菜单：模板由渲染进程生成（含多语言文案）；快捷键只做显示，实际按键由渲染进程处理
+  handle('menu:setApp', (e, tpl, showBar) => {
+    const sender = e.sender
+    const win = BrowserWindow.fromWebContents(sender)
+    const st = stateOf(e)
+    if (!win || !st) return
+    const build = (list) => list.map((it) => {
+      if (it.type === 'separator') return { type: 'separator' }
+      if (it.submenu) return { label: it.label, submenu: build(it.submenu) }
+      if (it.role) return { role: it.role, label: it.label }
+      return {
+        label: it.label, accelerator: it.accelerator, registerAccelerator: false, enabled: it.enabled !== false,
+        ...(it.type ? { type: it.type, checked: !!it.checked } : {}),
+        click: () => { if (!sender.isDestroyed()) sender.send('menu:command', it.id) },
+      }
+    })
+    if (process.platform === 'darwin') {
+      st.menu = Menu.buildFromTemplate([{ role: 'appMenu' }, ...build(tpl), { role: 'windowMenu' }])
+      if (win.isFocused()) Menu.setApplicationMenu(st.menu)
+    } else {
+      win.setMenu(Menu.buildFromTemplate(build(tpl)))
+      // 仅在设置变化时切换可见性，避免覆盖用户按 Alt 临时显示的状态
+      if (st.menuBar !== !!showBar) {
+        st.menuBar = !!showBar
+        win.setAutoHideMenuBar(!showBar)
+        win.setMenuBarVisibility(!!showBar)
+      }
+    }
+  })
   handle('shell:openExternal', (_e, url) => { if (/^https?:|^mailto:/.test(url)) shell.openExternal(url) })
   handle('shell:reveal', (e, rel) => shell.showItemInFolder(resolveIn(rootOf(e), rel)))
   handle('shell:openPath', (e, rel) => shell.openPath(resolveIn(rootOf(e), rel)))

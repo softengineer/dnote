@@ -18,6 +18,9 @@ import InboxPanel from './components/InboxPanel'
 import { addTags } from './lib/tags'
 import TabBar from './components/TabBar'
 import QuickSwitcher from './components/QuickSwitcher'
+import CommandPalette, { type PaletteItem } from './components/CommandPalette'
+import { COMMANDS, buildMenuTemplate, isEnabled, keyLabel, paletteLabel, runCommand, type AppActions, type CmdCtx } from './lib/commands'
+import { listHeadings } from './lib/editorCommands'
 import SettingsModal from './components/SettingsModal'
 import Welcome from './components/Welcome'
 import { DialogHost, ToastHost, confirm, prompt, toast } from './components/Dialog'
@@ -66,6 +69,7 @@ export default function App() {
   const [gitBusy, setGitBusy] = useState<string | null>(null)
   const [showSettings, setShowSettings] = useState(false)
   const [showSwitcher, setShowSwitcher] = useState(false)
+  const [palette, setPalette] = useState<{ placeholder: string; items: PaletteItem[]; onPick: (id: string) => void } | null>(null)
   const [searchNonce, setSearchNonce] = useState(0)
   const [tagIndex, setTagIndex] = useState<TagIndex>({})
   const [tagFocus, setTagFocus] = useState<{ tag: string; nonce: number } | null>(null)
@@ -557,10 +561,18 @@ export default function App() {
     return out.length ? out.join('\n') : null
   }
 
-  function toggleTask(tab: Tab, line: number, checked: boolean) {
+  function toggleTask(tab: Tab, line: number, checked: boolean, idx = 0) {
     const lines = tab.content.split('\n')
     if (line < 0 || line >= lines.length) return
-    lines[line] = lines[line].replace(/\[( |x|X)\]/, checked ? '[x]' : '[ ]')
+    // idx：该行第几个位于行首/单元格开头的任务标记（表格一行里可能有多个）
+    const mark = checked ? '[x]' : '[ ]'
+    let n = 0, hit = false
+    const next = lines[line].replace(/(^|\|)(\s*(?:(?:[-*+]|\d+[.)])\s+)?)\[[ xX]\]/g, (m, a, b) => {
+      if (n++ !== idx) return m
+      hit = true
+      return a + b + mark
+    })
+    lines[line] = hit ? next : lines[line].replace(/\[( |x|X)\]/, mark)
     const text = lines.join('\n')
     updateTab(tab.id, (t) => ({ content: text, version: t.version + 1 }))
     clearTimeout(saveTimers.current.get(tab.id))
@@ -635,6 +647,70 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [vault])
 
+  // ------------------------------------------------------------ 菜单 / 命令面板
+  const curTab = () => tabsRef.current.find((x) => x.id === activeRef.current)
+  const actions: AppActions = {
+    withEditor(fn) {
+      const cur = curTab()
+      const v = cur?.kind === 'md' ? editorViews[cur.id] : undefined
+      if (!cur || !v) return
+      // 先聚焦编辑器再执行，搜索/跳转行等面板会自行抢回焦点
+      const go = () => { v.focus(); fn(v) }
+      if (cur.mode === 'preview') { updateTab(cur.id, { mode: 'edit' }); setTimeout(go, 50) } else go()
+    },
+    setMode: (m) => { const cur = curTab(); if (cur?.kind === 'md') updateTab(cur.id, { mode: m }) },
+    togglePreview: () => { const cur = curTab(); if (cur?.kind === 'md') updateTab(cur.id, { mode: cur.mode === 'preview' ? 'edit' : 'preview' }) },
+    toggleSidebar: () => setSideHidden((h) => !h),
+    toggleSetting: (k) => setSettings((s) => ({ ...s, [k]: !s[k] })),
+    zoom: (d) => setSettings((s) => ({ ...s, fontSize: d === 0 ? DEFAULT_SETTINGS.fontSize : Math.min(40, Math.max(9, s.fontSize + d)) })),
+    switcher: () => setShowSwitcher(true),
+    palette: () => openPalette(),
+    gotoHeading: () => openHeadings(),
+    findInFiles: () => { setSide('search'); setSideHidden(false); setSearchNonce((n) => n + 1) },
+    cycleTab: (d) => {
+      const ts = tabsRef.current
+      if (!ts.length) return
+      const i = ts.findIndex((x) => x.id === activeRef.current)
+      setActiveId(ts[(i + d + ts.length) % ts.length].id)
+    },
+  }
+  const cmdCtx = (): CmdCtx => {
+    const cur = curTab()
+    return { hasEditor: cur?.kind === 'md', hasVault: !!vault, mode: cur?.kind === 'md' ? cur.mode : null, sideHidden, settings: settingsRef.current, actions }
+  }
+  function openPalette() {
+    const ctx = cmdCtx()
+    const mac = navigator.platform.startsWith('Mac')
+    setPalette({
+      placeholder: tr('palettePlaceholder'),
+      items: COMMANDS.filter((c) => !c.role && isEnabled(c, ctx)).map((c) => ({ id: c.id, label: paletteLabel(c), hint: c.key && keyLabel(c.key, mac) })),
+      onPick: (id) => runCommand(id, cmdCtx()),
+    })
+  }
+  function openHeadings() {
+    const cur = curTab()
+    const v = cur?.kind === 'md' ? editorViews[cur.id] : undefined
+    if (!cur || !v) return
+    setPalette({
+      placeholder: tr('headingPlaceholder'),
+      items: listHeadings(v.state).map((h) => ({ id: String(h.line), label: h.text, hint: 'H' + h.level, indent: h.level - 1 })),
+      onPick: (id) => updateTab(cur.id, (x) => ({ jump: { line: Number(id), nonce: Date.now() }, mode: x.mode === 'preview' ? 'edit' : x.mode })),
+    })
+  }
+  // 菜单点击 → 执行命令（每次渲染更新闭包）
+  const menuCmd = useRef<(id: string) => void>(() => {})
+  menuCmd.current = (id) => runCommand(id, cmdCtx())
+  useEffect(() => window.api.onMenuCommand((id) => menuCmd.current(id)), [])
+  // 状态变化时把菜单（勾选/可用状态、语言）推给主进程
+  const menuSig = [settings.language, settings.showToolbar, settings.showLineNumbers, settings.wordWrap, settings.showMenuBar,
+    sideHidden, active?.id, active?.kind, active?.mode, !!vault, ready, !!editorViews[active?.id ?? '']].join('|')
+  useEffect(() => {
+    if (!ready) return
+    const h = setTimeout(() => { window.api.setAppMenu(buildMenuTemplate(cmdCtx()), settingsRef.current.showMenuBar).catch(() => {}) }, 100)
+    return () => clearTimeout(h)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [menuSig])
+
   // ------------------------------------------------------------ 快捷键
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -645,6 +721,8 @@ export default function App() {
       const cur = tabsRef.current.find((t) => t.id === activeRef.current)
       const run = (fn: () => void) => { e.preventDefault(); fn() }
       if (k === 's' && !e.shiftKey) run(() => cur && saveTab(cur.id))
+      else if (k === 'p' && e.shiftKey) run(() => openPalette())
+      else if (k === 'r' && !e.shiftKey) run(() => openHeadings())
       else if ((k === 'o' || k === 'p') && !e.shiftKey) run(() => setShowSwitcher(true))
       else if (k === 'n' && !e.shiftKey) run(() => createNote())
       else if (k === 'd' && e.shiftKey) run(() => openDaily(new Date()))
@@ -660,7 +738,7 @@ export default function App() {
         const i = ts.findIndex((t) => t.id === activeRef.current)
         setActiveId(ts[(i + (e.shiftKey ? -1 : 1) + ts.length) % ts.length].id)
       })
-      else if (k === '\\') run(() => setSideHidden((h) => !h))
+      else if (k === 'b' && !e.shiftKey) run(() => setSideHidden((h) => !h))
       else if (k === ',') run(() => setShowSettings(true))
       else if (k === '=' || k === '+') run(() => setSettings((s) => ({ ...s, fontSize: Math.min(40, s.fontSize + 1) })))
       else if (k === '-') run(() => setSettings((s) => ({ ...s, fontSize: Math.max(9, s.fontSize - 1) })))
@@ -814,14 +892,14 @@ ${t('switchVault')}`} onClick={vaultMenu}>
           </button>
           <div className="resizer" onMouseDown={startResize} />
           {/* 侧边栏右边缘中部的折叠按钮 */}
-          <button className="sidebar-toggle" title={t('collapseSidebar') + ' (Ctrl+\\)'} onClick={() => setSideHidden(true)}><ChevronsLeft size={16} /></button>
+          <button className="sidebar-toggle" title={t('collapseSidebar') + ' (Ctrl+B)'} onClick={() => setSideHidden(true)}><ChevronsLeft size={16} /></button>
         </aside>
       )}
 
       <main className="main">
         {/* 侧边栏折叠后，在主区左边缘显示展开按钮 */}
         {sideHidden && (
-          <button className="sidebar-toggle collapsed" title={t('expandSidebar') + ' (Ctrl+\\)'} onClick={() => setSideHidden(false)}><ChevronsRight size={16} /></button>
+          <button className="sidebar-toggle collapsed" title={t('expandSidebar') + ' (Ctrl+B)'} onClick={() => setSideHidden(false)}><ChevronsRight size={16} /></button>
         )}
         <TabBar
           tabs={tabs.map((t) => ({
@@ -861,12 +939,13 @@ ${t('switchVault')}`} onClick={vaultMenu}>
                       onToggle={() => setSettings((s) => ({ ...s, showToolbar: !s.showToolbar }))} />
                   )}
                   <div className="pane-body">
-                  {t.mode !== 'preview' && (
-                    <div className="editor-wrap">
+                  {/* 预览模式只隐藏编辑器、不卸载，保留撤销历史 */}
+                  <div className="editor-wrap" style={t.mode === 'preview' ? { display: 'none' } : undefined}>
                       <Editor
                         content={t.content}
                         version={t.version}
                         showLineNumbers={settings.showLineNumbers}
+                        wordWrap={settings.wordWrap}
                         jump={t.jump}
                         getNoteNames={getNoteNames}
                         getTags={getTags}
@@ -876,8 +955,7 @@ ${t('switchVault')}`} onClick={vaultMenu}>
                         onReady={(v) => setEditorViews((m) => ({ ...m, [t.id]: v }))}
                         onEscape={() => updateTab(t.id, { mode: 'preview' })}
                       />
-                    </div>
-                  )}
+                  </div>
                   {t.mode !== 'edit' && (
                     <div className="preview-scroll">
                       <Preview
@@ -886,7 +964,7 @@ ${t('switchVault')}`} onClick={vaultMenu}>
                         vaultRoot={vault.path}
                         resolveLink={resolveLink}
                         onOpen={(target, o) => openLink(t, target, o)}
-                        onToggleTask={(line, c) => toggleTask(t, line, c)}
+                        onToggleTask={(line, c, idx) => toggleTask(t, line, c, idx)}
                         onTag={showTag}
                         syncLine={t.mode === 'split' ? t.syncLine : undefined}
                         onDblClick={t.mode === 'preview' ? (line) => updateTab(t.id, { mode: 'edit', ...(line != null && { jump: { line: line + 1, nonce: Date.now() } }) }) : undefined}
@@ -911,7 +989,7 @@ ${t('switchVault')}`} onClick={vaultMenu}>
           )}
         </div>
         <footer className="statusbar">
-          <button className="status-item" onClick={() => setSideHidden((h) => !h)} title={t('toggleSidebar') + ' (Ctrl+\\)'}><PanelLeft size={13} /></button>
+          <button className="status-item" onClick={() => setSideHidden((h) => !h)} title={t('toggleSidebar') + ' (Ctrl+B)'}><PanelLeft size={13} /></button>
           {active && <span className="status-item path">{active.path}</span>}
           <div className="spacer" />
           {activeMd && <span className="status-item">{activeMd.content !== activeMd.saved ? t('unsaved') : t('saved')}</span>}
@@ -936,6 +1014,7 @@ ${t('switchVault')}`} onClick={vaultMenu}>
           onClose={() => setShowSwitcher(false)}
         />
       )}
+      {palette && <CommandPalette {...palette} onClose={() => setPalette(null)} />}
       {showSettings && <SettingsModal settings={settings} onChange={setSettings} onClose={() => setShowSettings(false)} />}
       <DialogHost />
       <ToastHost />

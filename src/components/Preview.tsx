@@ -8,7 +8,7 @@ interface Props {
   vaultRoot: string
   resolveLink: (target: string) => string | null // wiki 名称 -> vault 相对路径
   onOpen: (target: string, opts: { wiki: boolean; newTab: boolean; heading?: string }) => void
-  onToggleTask: (line: number, checked: boolean) => void
+  onToggleTask: (line: number, checked: boolean, idx: number) => void
   onTag?: (tag: string) => void
   syncLine?: number
   onDblClick?: (line: number | null) => void // 双击：传入最近块的源码行号（0 起）
@@ -54,7 +54,7 @@ export default function Preview({ content, notePath, vaultRoot, resolveLink, onO
   const onClick = (ev: React.MouseEvent) => {
     const t = ev.target as HTMLElement
     if (t instanceof HTMLInputElement && t.classList.contains('task')) {
-      onToggleTask(Number(t.dataset.line), t.checked)
+      onToggleTask(Number(t.dataset.line), t.checked, Number(t.dataset.idx ?? 0))
       return
     }
     const a = t.closest('a')

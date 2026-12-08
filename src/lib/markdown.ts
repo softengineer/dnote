@@ -40,21 +40,40 @@ function wikilinks(md: MarkdownIt) {
   }
 }
 
-/** - [ ] 任务列表 */
+/** - [ ] 任务列表；表格单元格里的 [x] / - [x] 也渲染为复选框 */
 function taskLists(md: MarkdownIt) {
+  const checkbox = (state: any, line: number | string, idx: number, checked: boolean) => {
+    const cb = new state.Token('html_inline', '', 0)
+    cb.content = `<input type="checkbox" class="task" data-line="${line}" data-idx="${idx}"${checked ? ' checked' : ''}> `
+    return cb
+  }
   md.core.ruler.after('inline', 'tasklist', (state) => {
     const toks = state.tokens
+    let rowLine: number | undefined
+    const perLine = new Map<number, number>() // 同一行里第几个复选框（表格一行可有多个）
     for (let i = 2; i < toks.length; i++) {
       const t = toks[i]
-      if (t.type !== 'inline' || toks[i - 1].type !== 'paragraph_open' || toks[i - 2].type !== 'list_item_open') continue
-      const m = t.content.match(/^\[([ xX])\]\s/)
-      if (!m || !t.children?.length) continue
-      const first = t.children[0]
-      first.content = first.content.replace(/^\[([ xX])\]\s/, '')
-      const cb = new state.Token('html_inline', '', 0)
-      cb.content = `<input type="checkbox" class="task" data-line="${t.map?.[0] ?? ''}"${m[1] !== ' ' ? ' checked' : ''}> `
-      t.children.unshift(cb)
-      toks[i - 2].attrJoin('class', 'task-item')
+      if (t.type === 'tr_open') rowLine = t.map?.[0]
+      if (t.type !== 'inline' || !t.children?.length) continue
+      const parent = toks[i - 1].type
+      if (parent === 'paragraph_open' && toks[i - 2].type === 'list_item_open') {
+        const m = t.content.match(/^\[([ xX])\]\s/)
+        if (!m) continue
+        const first = t.children[0]
+        first.content = first.content.replace(/^\[([ xX])\]\s/, '')
+        t.children.unshift(checkbox(state, t.map?.[0] ?? '', 0, m[1] !== ' '))
+        toks[i - 2].attrJoin('class', 'task-item')
+      } else if ((parent === 'td_open' || parent === 'th_open') && rowLine != null) {
+        const first = t.children[0]
+        if (first.type !== 'text') continue
+        const m = first.content.match(/^(?:[-*+]\s+)?\[([ xX])\](?:\s+|$)/)
+        if (!m) continue
+        first.content = first.content.slice(m[0].length)
+        const idx = perLine.get(rowLine) ?? 0
+        perLine.set(rowLine, idx + 1)
+        t.children.unshift(checkbox(state, rowLine, idx, m[1] !== ' '))
+        toks[i - 1].attrJoin('class', 'task-cell')
+      }
     }
   })
 }

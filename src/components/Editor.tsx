@@ -1,15 +1,16 @@
 import { useEffect, useRef } from 'react'
 import { EditorState, Compartment, EditorSelection } from '@codemirror/state'
-import { EditorView, keymap, drawSelection, highlightActiveLine, lineNumbers, dropCursor, placeholder, rectangularSelection } from '@codemirror/view'
+import { EditorView, keymap, drawSelection, highlightActiveLine, lineNumbers, dropCursor, placeholder, rectangularSelection, crosshairCursor } from '@codemirror/view'
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands'
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
 import { languages } from '@codemirror/language-data'
-import { syntaxHighlighting, HighlightStyle, indentOnInput, bracketMatching } from '@codemirror/language'
+import { syntaxHighlighting, HighlightStyle, indentOnInput, bracketMatching, codeFolding, foldGutter } from '@codemirror/language'
 import { searchKeymap, highlightSelectionMatches, search } from '@codemirror/search'
 import { TAG_PREFIX } from '../lib/tags'
 import { autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap, type CompletionContext } from '@codemirror/autocomplete'
 import { tags as t } from '@lezer/highlight'
 import { t as tr } from '../lib/i18n'
+import { editorKeymap } from '../lib/commands'
 
 const mdHighlight = HighlightStyle.define([
   { tag: t.heading1, fontSize: '1.6em', fontWeight: '700', color: 'var(--md-heading)' },
@@ -44,6 +45,7 @@ const baseTheme = EditorView.theme({
   '.cm-gutters': { backgroundColor: 'transparent', border: 'none', color: 'var(--text-faint)', fontFamily: 'var(--font-mono)' },
   '.cm-panels': { backgroundColor: 'var(--bg-secondary)', color: 'var(--text)', borderColor: 'var(--border)' },
   '.cm-searchMatch': { backgroundColor: 'var(--search-hit)' },
+  '.cm-foldPlaceholder': { backgroundColor: 'var(--bg-secondary)', border: '1px solid var(--border)', color: 'var(--text-muted)' },
   '.cm-tooltip': { backgroundColor: 'var(--bg-secondary)', border: '1px solid var(--border)', color: 'var(--text)' },
   '.cm-tooltip-autocomplete ul li[aria-selected]': { backgroundColor: 'var(--accent)', color: 'var(--on-accent)' },
 })
@@ -52,6 +54,7 @@ export interface EditorProps {
   content: string
   version: number // 外部（磁盘）变更时递增，触发替换文档
   showLineNumbers: boolean
+  wordWrap: boolean
   jump?: { line: number; nonce: number }
   getNoteNames: () => string[]
   getTags?: () => string[]
@@ -68,6 +71,9 @@ export default function Editor(props: EditorProps) {
   const propsRef = useRef(props)
   propsRef.current = props
   const gutter = useRef(new Compartment())
+  const wrapping = useRef(new Compartment())
+  // 行号开启时同时显示折叠箭头
+  const gutters = (on: boolean) => (on ? [lineNumbers(), foldGutter()] : [])
 
   useEffect(() => {
     const wikiComplete = (ctx: CompletionContext) => {
@@ -115,11 +121,14 @@ export default function Editor(props: EditorProps) {
     const state = EditorState.create({
       doc: props.content,
       extensions: [
-        gutter.current.of(props.showLineNumbers ? lineNumbers() : []),
+        gutter.current.of(gutters(props.showLineNumbers)),
+        EditorState.allowMultipleSelections.of(true),
+        codeFolding(),
         history(),
         drawSelection(),
         dropCursor(),
         rectangularSelection(),
+        crosshairCursor(),
         indentOnInput(),
         bracketMatching(),
         closeBrackets(),
@@ -129,9 +138,10 @@ export default function Editor(props: EditorProps) {
         autocompletion({ override: [wikiComplete, tagComplete], icons: false }),
         markdown({ base: markdownLanguage, codeLanguages: languages, addKeymap: true }),
         syntaxHighlighting(mdHighlight),
-        EditorView.lineWrapping,
+        wrapping.current.of(props.wordWrap ? EditorView.lineWrapping : []),
         placeholder(tr('editorPlaceholder')),
-        keymap.of([...closeBracketsKeymap, ...defaultKeymap, ...searchKeymap, ...historyKeymap, ...completionKeymap, indentWithTab, ...formatKeymap,
+        // 自定义/格式快捷键放在 defaultKeymap 之前，避免 Mod-i 等被默认命令抢走
+        keymap.of([...closeBracketsKeymap, ...formatKeymap, ...editorKeymap(), ...defaultKeymap, ...searchKeymap, ...historyKeymap, ...completionKeymap, indentWithTab,
           { key: 'Escape', run: () => { const f = propsRef.current.onEscape; f?.(); return !!f } }]),
         baseTheme,
         pasteHandler,
@@ -155,8 +165,13 @@ export default function Editor(props: EditorProps) {
   }, [props.version])
 
   useEffect(() => {
-    viewRef.current?.dispatch({ effects: gutter.current.reconfigure(props.showLineNumbers ? lineNumbers() : []) })
+    viewRef.current?.dispatch({ effects: gutter.current.reconfigure(gutters(props.showLineNumbers)) })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [props.showLineNumbers])
+
+  useEffect(() => {
+    viewRef.current?.dispatch({ effects: wrapping.current.reconfigure(props.wordWrap ? EditorView.lineWrapping : []) })
+  }, [props.wordWrap])
 
   useEffect(() => {
     const view = viewRef.current
@@ -169,7 +184,7 @@ export default function Editor(props: EditorProps) {
   return <div className="editor" ref={host} />
 }
 
-// ---- 格式化快捷键：Ctrl+B 加粗 / Ctrl+I 斜体 / Ctrl+K 链接 / Ctrl+Shift+X 删除线
+// ---- 格式化快捷键：Ctrl+Shift+B 加粗（Ctrl+B 用于切换侧边栏） / Ctrl+I 斜体 / Ctrl+K 链接 / Ctrl+Shift+X 删除线
 export function wrap(mark: string, after = mark) {
   return (view: EditorView) => {
     view.dispatch(view.state.changeByRange((range) => {
@@ -187,7 +202,7 @@ export function wrap(mark: string, after = mark) {
   }
 }
 const formatKeymap = [
-  { key: 'Mod-b', run: wrap('**') },
+  { key: 'Mod-Shift-b', run: wrap('**') },
   { key: 'Mod-i', run: wrap('*') },
   { key: 'Mod-Shift-x', run: wrap('~~') },
   { key: 'Mod-`', run: wrap('`') },

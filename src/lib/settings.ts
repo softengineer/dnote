@@ -28,6 +28,8 @@ export const DEFAULT_SETTINGS: Settings = {
   autosave: true,
   showLineNumbers: true,
   showToolbar: false,
+  wordWrap: true,
+  showMenuBar: true,
   dailyFolder: '日记',
   dailyFormat: 'YYYY-MM-DD',
   dailyTemplate: '# {{date:YYYY年M月D日 ddd}}\n\n',

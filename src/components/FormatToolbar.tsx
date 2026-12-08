@@ -160,7 +160,7 @@ export default function FormatToolbar({ view, expanded, onToggle }: Props) {
         {[1, 2, 3, 4, 5, 6].map((n) => <option key={n} value={n}>{t('fmtHeadingN', { n })}</option>)}
       </select>
       <span className="sep" />
-      {btn(t('fmtBold') + ' (Ctrl+B)', <Bold size={S} />, (v) => inline(v, '**'))}
+      {btn(t('fmtBold') + ' (Ctrl+Shift+B)', <Bold size={S} />, (v) => inline(v, '**'))}
       {btn(t('fmtItalic') + ' (Ctrl+I)', <Italic size={S} />, (v) => inline(v, '*'))}
       {btn(t('fmtStrike') + ' (Ctrl+Shift+X)', <Strikethrough size={S} />, (v) => inline(v, '~~'))}
       {btn(t('fmtHighlight'), <Highlighter size={S} />, (v) => inline(v, '=='))}

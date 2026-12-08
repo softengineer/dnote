@@ -13,6 +13,7 @@ contextBridge.exposeInMainWorld('api', {
   saveSession: (vault, s) => call('session:save', vault, s),
   listFonts: () => call('fonts:list'),
   popupMenu: (items) => call('menu:popup', items),
+  setAppMenu: (tpl, showBar) => call('menu:setApp', tpl, showBar),
   openExternal: (url) => call('shell:openExternal', url),
   reveal: (rel) => call('shell:reveal', rel),
   openPath: (rel) => call('shell:openPath', rel),
@@ -54,6 +55,11 @@ contextBridge.exposeInMainWorld('api', {
     const h = (_e, paths) => cb(paths)
     ipcRenderer.on('vault:changed', h)
     return () => ipcRenderer.removeListener('vault:changed', h)
+  },
+  onMenuCommand: (cb) => {
+    const h = (_e, id) => cb(id)
+    ipcRenderer.on('menu:command', h)
+    return () => ipcRenderer.removeListener('menu:command', h)
   },
   onCapture: (cb) => {
     const h = () => cb()

@@ -112,6 +112,8 @@ export default function SettingsModal({ settings: s, onChange, onClose }: Props)
             <Row label={t('autosave')} desc={t('autosaveDesc')}><input type="checkbox" checked={s.autosave} onChange={(e) => set('autosave', e.target.checked)} /></Row>
             <Row label={t('showToolbar')}><input type="checkbox" checked={s.showToolbar} onChange={(e) => set('showToolbar', e.target.checked)} /></Row>
             <Row label={t('lineNumbers')}><input type="checkbox" checked={s.showLineNumbers} onChange={(e) => set('showLineNumbers', e.target.checked)} /></Row>
+            <Row label={t('cmd_wordWrap')}><input type="checkbox" checked={s.wordWrap} onChange={(e) => set('wordWrap', e.target.checked)} /></Row>
+            <Row label={t('cmd_menuBar')}><input type="checkbox" checked={s.showMenuBar} onChange={(e) => set('showMenuBar', e.target.checked)} /></Row>
             <Row label={t('newNoteFolder')} desc={t('newNoteFolderDesc')}><input className="input" value={s.newNoteFolder} onChange={(e) => set('newNoteFolder', e.target.value)} /></Row>
             <Row label={t('attachmentFolder')} desc={t('attachmentFolderDesc')}><input className="input" value={s.attachmentFolder} onChange={(e) => set('attachmentFolder', e.target.value)} /></Row>
           </>}
@@ -141,8 +143,8 @@ export default function SettingsModal({ settings: s, onChange, onClose }: Props)
                   [s.captureShortcut || '—', t('key_capture')],
                   ['Ctrl+Shift+F', t('key_search')], ['Ctrl+F', t('key_find')], ['Ctrl+S', t('key_save')],
                   ['Ctrl+E', t('key_toggleMode')], ['Ctrl+W', t('key_closeTab')], ['Ctrl+Tab / Ctrl+Shift+Tab', t('key_switchTab')],
-                  ['Ctrl+Shift+T', t('key_reopenTab')], ['Ctrl+\\', t('key_sidebar')], ['Ctrl+Shift+G', t('key_gitSync')],
-                  ['Ctrl+= / Ctrl+- / Ctrl+0', t('key_zoom')], ['Ctrl+B / I / K', t('key_format')], ['Ctrl+,', t('key_settings')],
+                  ['Ctrl+Shift+T', t('key_reopenTab')], ['Ctrl+B', t('key_sidebar')], ['Ctrl+Shift+G', t('key_gitSync')],
+                  ['Ctrl+= / Ctrl+- / Ctrl+0', t('key_zoom')], ['Ctrl+Shift+B / Ctrl+I / K', t('key_format')], ['Ctrl+,', t('key_settings')],
                 ].map(([k, d]) => <tr key={k}><td><kbd>{k}</kbd></td><td>{d}</td></tr>)}
               </tbody>
             </table>

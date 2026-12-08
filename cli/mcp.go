@@ -136,7 +136,7 @@ func (s *mcpServer) handle(req rpcRequest) *rpcResponse {
 		return ok(map[string]any{
 			"protocolVersion": ver,
 			"capabilities":    map[string]any{"tools": map[string]any{}},
-			"serverInfo":      map[string]any{"name": "dnotes", "version": "0.1.0"},
+			"serverInfo":      map[string]any{"name": "dnotes", "version": "1.0.0"},
 			"instructions": "DNotes Markdown 笔记库（vault: " + s.root + "）。路径均为 vault 相对路径，使用正斜杠，例如 \"工作/周报.md\"。" +
 				"写入前建议先 read_note；草稿用 capture；删除会移到 .trash/。",
 		})

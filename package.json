@@ -1,6 +1,6 @@
 {
   "name": "dnotes",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "description": "轻量级 Markdown 笔记 & 日记，原生 Git 同步",
   "main": "electron/main.cjs",
   "type": "module",

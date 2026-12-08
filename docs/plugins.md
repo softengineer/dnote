@@ -219,7 +219,7 @@ export async function activate(dnote) { const cfg = await dnote.settings.get(); 
 | `dnote.settings.get()` → `Promise<any \| null>` | This plugin's saved data, or `null`. |
 | `dnote.settings.set(data)` → `Promise<void>` | Saves JSON-serialisable data for this plugin. It is stored in the app config, not in the vault, and deleted when the plugin is removed. |
 | `dnote.language` | Current UI language: `'en'` or `'zh'`. |
-| `dnote.version` | DNotes app version, e.g. `'0.1.0'`. |
+| `dnote.version` | DNotes app version, e.g. `'1.0.0'`. |
 | `dnote.apiVersion` | Plugin API version provided by the app (currently `1`). |
 | `dnote.manifest` | Your parsed manifest (read-only). |
 

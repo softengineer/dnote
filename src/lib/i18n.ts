@@ -50,6 +50,8 @@ const zh = {
   close: '关闭',
   clearSearch: '清空搜索',
   closeOthers: '关闭其他标签',
+  splitEditor: '在另一侧分屏打开',
+  moveToOtherSide: '移到另一侧',
   closeRight: '关闭右侧标签',
   closeAll: '关闭全部',
   modeEdit: '编辑',
@@ -340,6 +342,7 @@ const zh = {
   cmd_gotoLine: '跳转到行…',
   cmd_matchingBracket: '跳转到匹配括号',
   cmd_nextTab: '下一个标签页',
+  cmd_splitEditor: '分屏打开当前标签',
   cmd_prevTab: '上一个标签页',
   cmd_commandPalette: '命令面板…',
   // 插件
@@ -415,6 +418,8 @@ const en: Record<I18nKey, string> = {
   close: 'Close',
   clearSearch: 'Clear search',
   closeOthers: 'Close other tabs',
+  splitEditor: 'Open in split',
+  moveToOtherSide: 'Move to other side',
   closeRight: 'Close tabs to the right',
   closeAll: 'Close all',
   modeEdit: 'Edit',
@@ -693,6 +698,7 @@ const en: Record<I18nKey, string> = {
   cmd_gotoLine: 'Goto Line…',
   cmd_matchingBracket: 'Jump to Matching Bracket',
   cmd_nextTab: 'Next Tab',
+  cmd_splitEditor: 'Split Editor',
   cmd_prevTab: 'Previous Tab',
   cmd_commandPalette: 'Command Palette…',
   // Plugins

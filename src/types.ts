@@ -135,7 +135,8 @@ export type PluginInstallResult =
   | { conflict: true; id: string; name: string; version: string; installedVersion: string }
   | { conflict: false; manifest: PluginManifest }
 
-export interface Session { tabs: { path: string; mode: ViewMode }[]; active: string | null; sidebar?: string }
+// active / active2：左右两侧分屏各自的当前标签；focus：获得焦点的一侧
+export interface Session { tabs: { path: string; mode: ViewMode; pane?: number }[]; active: string | null; active2?: string | null; focus?: number; sidebar?: string }
 
 declare global {
   interface Window { api: Api }

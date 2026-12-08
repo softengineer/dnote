@@ -40,6 +40,7 @@ export interface AppActions {
   openFolderInNewWindow(): void
   closeVault(): void
   gitSync(): void
+  splitEditor(): void
   settings(): void
 }
 
@@ -161,6 +162,8 @@ export const COMMANDS: Command[] = [
   app('view.zoomIn', 'cmd_zoomIn', (c) => c.actions.zoom(1), 'Mod-='),
   app('view.zoomOut', 'cmd_zoomOut', (c) => c.actions.zoom(-1), 'Mod--'),
   app('view.zoomReset', 'cmd_zoomReset', (c) => c.actions.zoom(0), 'Mod-0'),
+  // 快捷键 Ctrl+\ 在 App 的 keydown 中处理（不设 key，避免菜单加速键兼容问题）
+  app('view.splitEditor', 'cmd_splitEditor', (c) => c.actions.splitEditor(), undefined, { enabled: (c) => c.hasTab }),
   role('view.fullscreen', 'cmd_fullscreen', 'togglefullscreen'),
   // ---- Goto
   app('goto.anything', 'cmd_gotoAnything', (c) => c.actions.switcher(), 'Mod-p'),
@@ -200,7 +203,7 @@ export const MENUS: { id: MenuId; label: I18nKey; items: Entry[] }[] = [
   { id: 'view', label: 'menu_view', items: [
     'view.sidebar', 'view.toolbar', 'view.menuBar', '-',
     { sub: 'menu_mode', items: ['view.mode.edit', 'view.mode.split', 'view.mode.preview'] }, 'view.togglePreview', '-',
-    'view.lineNumbers', 'view.wordWrap', '-',
+    'view.splitEditor', '-', 'view.lineNumbers', 'view.wordWrap', '-',
     { sub: 'menu_fold', items: ['view.fold', 'view.unfold', '-', 'view.foldAll', 'view.unfoldAll'] }, '-',
     'view.zoomIn', 'view.zoomOut', 'view.zoomReset', '-', 'view.fullscreen',
   ] },

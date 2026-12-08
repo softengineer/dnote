@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react'
-import { EditorState, Compartment, EditorSelection } from '@codemirror/state'
+import { EditorState, Compartment, EditorSelection, Transaction } from '@codemirror/state'
 import { EditorView, keymap, drawSelection, highlightActiveLine, lineNumbers, dropCursor, placeholder, rectangularSelection, crosshairCursor } from '@codemirror/view'
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands'
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
@@ -160,7 +160,8 @@ export default function Editor(props: EditorProps) {
         baseTheme,
         pasteHandler,
         EditorView.updateListener.of((u) => {
-          if (u.docChanged) propsRef.current.onChange(u.state.doc.toString())
+          // 来自另一侧分屏的同步更新不再回传
+          if (u.docChanged && !u.transactions.some((tr) => tr.annotation(Transaction.remote))) propsRef.current.onChange(u.state.doc.toString())
           if (u.docChanged || u.selectionSet) propsRef.current.onCursor?.(cursorInfo(u.state))
         }),
       ],
@@ -181,6 +182,24 @@ export default function Editor(props: EditorProps) {
     if (cur !== props.content) view.dispatch({ changes: { from: 0, to: cur.length, insert: props.content } })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [props.version])
+
+  // 同一文件在另一侧分屏被编辑：按最小差异同步，保留本编辑器的光标，且不进入本编辑器的撤销历史
+  useEffect(() => {
+    const view = viewRef.current
+    if (!view) return
+    const cur = view.state.doc.toString()
+    const next = props.content
+    if (cur === next) return
+    const max = Math.min(cur.length, next.length)
+    let a = 0
+    while (a < max && cur.charCodeAt(a) === next.charCodeAt(a)) a++
+    let b = 0
+    while (b < max - a && cur.charCodeAt(cur.length - 1 - b) === next.charCodeAt(next.length - 1 - b)) b++
+    view.dispatch({
+      changes: { from: a, to: cur.length - b, insert: next.slice(a, next.length - b) },
+      annotations: [Transaction.addToHistory.of(false), Transaction.remote.of(true)],
+    })
+  }, [props.content])
 
   useEffect(() => {
     viewRef.current?.dispatch({ effects: gutter.current.reconfigure(gutters(props.showLineNumbers)) })

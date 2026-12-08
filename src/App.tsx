@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Files, Search, CalendarDays, GitBranch, Settings as SettingsIcon, ArrowUpDown, PanelLeft, ChevronsUpDown, ChevronsLeft, ChevronsRight, Tags, Inbox } from 'lucide-react'
 import type { GitStatus, PluginManifest, Settings, TagIndex, TreeNode, VaultInfo, ViewMode } from './types'
 import { DEFAULT_SETTINGS, applySettings, localizeDefaults, renderTemplate } from './lib/settings'
@@ -40,7 +40,12 @@ interface Tab {
   jump?: { line: number; nonce: number }
   syncLine?: number
   title?: string
+  pane?: number // 所在分屏分组：0 左（默认）/ 1 右
 }
+
+const paneOf = (t: { pane?: number }) => t.pane ?? 0
+// 左侧分组空了时，把右侧标签并回左侧（不出现只有右侧的分屏）
+const normPanes = (ts: Tab[]) => (ts.length && !ts.some((t) => paneOf(t) === 0) ? ts.map((t) => ({ ...t, pane: 0 })) : ts)
 
 let tabSeq = 0
 const newId = () => 't' + ++tabSeq
@@ -62,7 +67,12 @@ export default function App() {
   const [vault, setVault] = useState<VaultInfo | null>(null)
   const [tree, setTree] = useState<TreeNode[]>([])
   const [tabs, setTabs] = useState<Tab[]>([])
-  const [activeId, setActiveId] = useState<string | null>(null)
+  // 分屏：标签按 pane 分成左右两组，每组有自己的当前标签；focusPane 为获得焦点的一组
+  const [paneActive, setPaneActive] = useState<(string | null)[]>([null, null])
+  const [focusPane, setFocusPane] = useState(0)
+  const [splitRatio, setSplitRatio] = useState(0.5)
+  const focusRef = useRef(0)
+  const groupsRef = useRef<HTMLDivElement>(null)
   const [side, setSide] = useState<SideView>('files')
   const [sideHidden, setSideHidden] = useState(false)
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
@@ -80,6 +90,22 @@ export default function App() {
   const [cursors, setCursors] = useState<Record<string, CursorInfo>>({})
   const tabsRef = useRef(tabs)
   tabsRef.current = tabs
+  const isSplit = tabs.some((t) => paneOf(t) === 1)
+  const paneTabs = [0, 1].map((p) => tabs.filter((t) => paneOf(t) === p))
+  // 记录的当前标签已不在该组时（关闭/移动），退回该组最后一个标签
+  const actives = paneTabs.map((pt, p) => pt.find((t) => t.id === paneActive[p])?.id ?? pt.at(-1)?.id ?? null)
+  const focus = isSplit ? focusPane : 0
+  const activeId = actives[focus]
+  focusRef.current = focus
+  const focusPaneAt = (p: number) => { focusRef.current = p; setFocusPane(p) }
+  // 激活标签：所在分组的当前标签 + 焦点移到该组（尚未进入 tabs 的新标签属于焦点组）
+  function setActiveId(id: string | null) {
+    if (id == null) return
+    const tab = tabsRef.current.find((t) => t.id === id)
+    const p = tab ? paneOf(tab) : focusRef.current
+    setPaneActive((a) => { const n = [...a]; n[p] = id; return n })
+    focusPaneAt(p)
+  }
   const activeRef = useRef(activeId)
   activeRef.current = activeId
   const [pluginList, setPluginList] = useState<{ plugins: PluginManifest[]; errors: { id: string; error: string }[] }>({ plugins: [], errors: [] })
@@ -208,7 +234,8 @@ export default function App() {
       const v = await window.api.openVault(p)
       setVault(v)
       setTabs([])
-      setActiveId(null)
+      setPaneActive([null, null])
+      focusPaneAt(0)
       setVaults((vs) => [v, ...vs.filter((x) => x.path !== v.path)])
       setTree(await window.api.tree())
       refreshTags()
@@ -220,10 +247,13 @@ export default function App() {
         const restored: Tab[] = []
         for (const t of sess.tabs) {
           const tab = await loadTab(t.path, t.mode).catch(() => null)
-          if (tab) restored.push(tab)
+          if (tab) restored.push({ ...tab, pane: t.pane === 1 ? 1 : 0 })
         }
-        setTabs(restored)
-        setActiveId(restored.find((t) => t.path === sess.active)?.id ?? restored[0]?.id ?? null)
+        const norm = normPanes(restored)
+        setTabs(norm)
+        const pick = (p: number, path?: string | null) => norm.find((t) => paneOf(t) === p && t.path === path)?.id ?? null
+        setPaneActive([pick(0, sess.active), pick(1, sess.active2)])
+        focusPaneAt(sess.focus === 1 ? 1 : 0)
       }
       if (st.isRepo && st.remote && settingsRef.current.gitPullOnOpen) runGit('pull', undefined, true)
     } catch (e) {
@@ -245,13 +275,15 @@ export default function App() {
     if (!vault) return
     const t = setTimeout(() => {
       window.api.saveSession(vault.path, {
-        tabs: tabs.filter((x) => x.kind !== 'history').map((x) => ({ path: x.path, mode: x.mode })),
-        active: tabs.find((x) => x.id === activeId)?.path ?? null,
+        tabs: tabs.filter((x) => x.kind !== 'history').map((x) => ({ path: x.path, mode: x.mode, ...(paneOf(x) === 1 ? { pane: 1 } : {}) })),
+        active: tabs.find((x) => x.id === actives[0])?.path ?? null,
+        active2: tabs.find((x) => x.id === actives[1])?.path ?? null,
+        focus,
         sidebar: side,
       })
     }, 500)
     return () => clearTimeout(t)
-  }, [tabs, activeId, side, vault])
+  }, [tabs, actives[0], actives[1], focus, side, vault])
 
   // 外部文件变化
   useEffect(() => {
@@ -279,9 +311,10 @@ export default function App() {
 
   // ------------------------------------------------------------ 标签页
   async function loadTab(path: string, mode?: ViewMode): Promise<Tab> {
-    if (isImage(path)) return { id: newId(), path, kind: 'image', content: '', saved: '', version: 0, mode: 'preview' }
+    const pane = focusRef.current
+    if (isImage(path)) return { id: newId(), path, kind: 'image', content: '', saved: '', version: 0, mode: 'preview', pane }
     const text = await window.api.read(path)
-    return { id: newId(), path, kind: 'md', content: text, saved: text, version: 0, mode: mode ?? settingsRef.current.defaultMode }
+    return { id: newId(), path, kind: 'md', content: text, saved: text, version: 0, mode: mode ?? settingsRef.current.defaultMode, pane }
   }
 
   const updateTab = (id: string, patch: Partial<Tab> | ((t: Tab) => Partial<Tab>)) =>
@@ -295,7 +328,8 @@ export default function App() {
     const content = tab.content
     try {
       await window.api.write(tab.path, content)
-      setTabs((ts) => ts.map((t) => (t.id === id ? { ...t, saved: content } : t)))
+      // 同一文件可能在两侧分屏各有一个标签
+      setTabs((ts) => ts.map((t) => (t.id === id || (t.kind === 'md' && t.path === tab.path) ? { ...t, saved: content } : t)))
     } catch (e) {
       toast(t('saveFailed', { err: errMsg(e) }), 'error')
     }
@@ -306,7 +340,9 @@ export default function App() {
   }
 
   const onEdit = (id: string, text: string) => {
-    updateTab(id, { content: text })
+    const path = tabsRef.current.find((t) => t.id === id)?.path
+    // 同一文件在两侧分屏同时打开时，内容同步到所有对应标签（编辑器按差异更新）
+    setTabs((ts) => ts.map((t) => (t.id === id || (t.kind === 'md' && t.path === path) ? { ...t, content: text } : t)))
     if (!settingsRef.current.autosave) return
     clearTimeout(saveTimers.current.get(id))
     saveTimers.current.set(id, setTimeout(() => saveTab(id), 1000))
@@ -314,7 +350,8 @@ export default function App() {
 
   async function openFile(path: string, opts: { newTab?: boolean; line?: number; mode?: ViewMode } = {}) {
     if (!isMarkdown(path) && !isImage(path)) return void window.api.openPath(path)
-    const existing = tabsRef.current.find((t) => t.path === path && t.kind !== 'history')
+    const cand = tabsRef.current.filter((t) => t.path === path && t.kind !== 'history')
+    const existing = cand.find((t) => paneOf(t) === focusRef.current) ?? cand[0]
     if (existing) {
       setActiveId(existing.id)
       if (opts.line) updateTab(existing.id, (t) => ({ jump: { line: opts.line!, nonce: Date.now() }, mode: t.mode === 'preview' ? 'edit' : t.mode }))
@@ -346,9 +383,17 @@ export default function App() {
     if (i < 0) return
     await saveTab(id)
     if (ts[i].kind !== 'history') closedStack.current.push(ts[i].path)
-    const next = ts.filter((t) => t.id !== id)
+    const next = normPanes(ts.filter((t) => t.id !== id))
     setTabs(next)
-    if (activeRef.current === id) setActiveId(next[Math.min(i, next.length - 1)]?.id ?? null)
+    if (activeRef.current === id) {
+      // 在同一分组内选相邻标签；分组空了则焦点回到左侧
+      const same = ts.filter((t) => paneOf(t) === paneOf(ts[i]))
+      const j = same.indexOf(ts[i])
+      const rest = same.filter((t) => t.id !== id)
+      const n = rest[Math.min(j, rest.length - 1)]
+      if (n) setActiveId(n.id)
+      else focusPaneAt(0)
+    }
     // 关闭时仍是空白的草稿直接丢弃
     if (ts[i].kind === 'md' && isScratch(ts[i].path) && !ts[i].content.trim() && !next.some((t) => t.path === ts[i].path)) {
       window.api.trash(ts[i].path).then(refreshTree).catch(() => {})
@@ -359,25 +404,69 @@ export default function App() {
     const tab = tabsRef.current.find((t) => t.id === id)!
     const r = await window.api.popupMenu([
       { id: 'close', label: t('close') }, { id: 'others', label: t('closeOthers') }, { id: 'right', label: t('closeRight') }, { id: 'all', label: t('closeAll') },
+      { type: 'separator' }, { id: 'split', label: t('splitEditor') }, { id: 'move', label: t('moveToOtherSide') },
       { type: 'separator' }, { id: 'reveal', label: t('revealInFolder') }, { id: 'copy', label: t('copyPath') },
     ])
     const ts = tabsRef.current
+    // 关闭操作只作用于该标签所在的分组
     const keep = (pred: (t: Tab, i: number) => boolean) => {
-      ts.forEach((t, i) => { if (!pred(t, i)) saveTab(t.id) })
-      const next = ts.filter(pred)
-      setTabs(next)
-      if (!next.find((t) => t.id === activeRef.current)) setActiveId(next.at(-1)?.id ?? null)
+      const p = paneOf(tab)
+      const ok = (x: Tab, i: number) => paneOf(x) !== p || pred(x, i)
+      ts.forEach((x, i) => { if (!ok(x, i)) saveTab(x.id) })
+      setTabs(normPanes(ts.filter(ok)))
     }
     const idx = ts.findIndex((t) => t.id === id)
     if (r === 'close') closeTab(id)
     else if (r === 'others') { keep((t) => t.id === id); setActiveId(id) }
     else if (r === 'right') keep((_t, i) => i <= idx)
     else if (r === 'all') keep(() => false)
+    else if (r === 'split') splitTab(id)
+    else if (r === 'move') moveToOtherSide(id)
     else if (r === 'reveal') window.api.reveal(tab.path)
     else if (r === 'copy') navigator.clipboard.writeText(tab.path)
   }
 
-  const setMode = (mode: ViewMode) => active && updateTab(active.id, { mode })
+  // 分屏：在另一侧打开该标签（同一文件的两个标签内容实时同步，可分别查看/编辑）
+  function splitTab(id?: string) {
+    const ts = tabsRef.current
+    const tab = ts.find((t) => t.id === (id ?? activeRef.current))
+    if (!tab) return
+    const to = 1 - paneOf(tab)
+    const ex = ts.find((t) => paneOf(t) === to && t.path === tab.path && t.kind === tab.kind && t.title === tab.title)
+    if (ex) return setActiveId(ex.id)
+    const copy: Tab = { ...tab, id: newId(), pane: to, jump: undefined, syncLine: undefined }
+    setTabs((xs) => [...xs, copy])
+    setPaneActive((a) => { const n = [...a]; n[to] = copy.id; return n })
+    focusPaneAt(to)
+  }
+
+  function moveToOtherSide(id: string) {
+    const tab = tabsRef.current.find((t) => t.id === id)
+    if (!tab) return
+    const to = 1 - paneOf(tab)
+    setTabs((ts) => normPanes(ts.map((t) => (t.id === id ? { ...t, pane: to } : t))))
+    setPaneActive((a) => { const n = [...a]; n[to] = id; return n })
+    focusPaneAt(to)
+  }
+
+  function reorderIn(p: number, a: number, b: number) {
+    setTabs((ts) => {
+      const ids = ts.filter((t) => paneOf(t) === p).map((t) => t.id)
+      const ia = ts.findIndex((t) => t.id === ids[a]), ib = ts.findIndex((t) => t.id === ids[b])
+      const n = [...ts]; const [x] = n.splice(ia, 1); n.splice(ib, 0, x); return n
+    })
+  }
+
+  // 拖动两侧分屏之间的分隔条
+  function startSplitResize(e: React.MouseEvent) {
+    e.preventDefault()
+    const rect = groupsRef.current!.getBoundingClientRect()
+    const move = (ev: MouseEvent) => setSplitRatio(Math.min(0.85, Math.max(0.15, (ev.clientX - rect.left) / rect.width)))
+    const up = () => { window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up); document.body.style.cursor = '' }
+    window.addEventListener('mousemove', move)
+    window.addEventListener('mouseup', up)
+    document.body.style.cursor = 'col-resize'
+  }
 
   // ------------------------------------------------------------ 新建 / 日记 / 文件操作
   async function createNote(dir?: string, name?: string, content = '') {
@@ -477,9 +566,7 @@ export default function App() {
       await window.api.trash(path)
       const gone = tabsRef.current.filter((t) => t.path === path || t.path.startsWith(path + '/'))
       if (gone.length) {
-        const next = tabsRef.current.filter((t) => !gone.includes(t))
-        setTabs(next)
-        if (gone.some((t) => t.id === activeRef.current)) setActiveId(next.at(-1)?.id ?? null)
+        setTabs(normPanes(tabsRef.current.filter((t) => !gone.includes(t))))
       }
       await refreshTree()
     } catch (e) { toast(errMsg(e), 'error') }
@@ -592,7 +679,7 @@ export default function App() {
     })
     lines[line] = hit ? next : lines[line].replace(/\[( |x|X)\]/, mark)
     const text = lines.join('\n')
-    updateTab(tab.id, (t) => ({ content: text, version: t.version + 1 }))
+    setTabs((ts) => ts.map((t) => (t.id === tab.id || (t.kind === 'md' && t.path === tab.path) ? { ...t, content: text, version: t.version + 1 } : t)))
     clearTimeout(saveTimers.current.get(tab.id))
     saveTimers.current.set(tab.id, setTimeout(() => saveTab(tab.id), 300))
   }
@@ -620,7 +707,7 @@ export default function App() {
   async function showVersion(hash: string, path: string) {
     try {
       const text = await window.api.git.show(hash, path)
-      const tab: Tab = { id: newId(), path, kind: 'history', content: text, saved: text, version: 0, mode: 'preview', title: `${basename(path)} @ ${hash.slice(0, 7)}` }
+      const tab: Tab = { id: newId(), path, kind: 'history', content: text, saved: text, version: 0, mode: 'preview', title: `${basename(path)} @ ${hash.slice(0, 7)}`, pane: focusRef.current }
       setTabs((ts) => [...ts, tab])
       setActiveId(tab.id)
     } catch (e) { toast(errMsg(e), 'error') }
@@ -667,6 +754,8 @@ export default function App() {
 
   // ------------------------------------------------------------ 菜单 / 命令面板
   const curTab = () => tabsRef.current.find((x) => x.id === activeRef.current)
+  // 当前焦点分组的标签（切换标签只在本组内循环）
+  const focusTabs = () => tabsRef.current.filter((x) => paneOf(x) === focusRef.current)
   const actions: AppActions = {
     withEditor(fn) {
       const cur = curTab()
@@ -686,7 +775,7 @@ export default function App() {
     gotoHeading: () => openHeadings(),
     findInFiles: () => { setSide('search'); setSideHidden(false); setSearchNonce((n) => n + 1) },
     cycleTab: (d) => {
-      const ts = tabsRef.current
+      const ts = focusTabs()
       if (!ts.length) return
       const i = ts.findIndex((x) => x.id === activeRef.current)
       setActiveId(ts[(i + d + ts.length) % ts.length].id)
@@ -701,6 +790,7 @@ export default function App() {
     openFolderInNewWindow: async () => { const p = await window.api.pickVault(); if (p) window.api.newWindow(p) },
     closeVault: () => closeVault(),
     gitSync: () => runGit('sync'),
+    splitEditor: () => splitTab(),
     settings: () => setShowSettings(true),
   }
   const cmdCtx = (): CmdCtx => {
@@ -765,18 +855,19 @@ export default function App() {
       else if (k === 'w' && !e.shiftKey) run(() => cur && closeTab(cur.id))
       else if (k === 't' && e.shiftKey) run(() => { const p = closedStack.current.pop(); if (p) openFile(p, { newTab: true }) })
       else if (k === 'tab') run(() => {
-        const ts = tabsRef.current
+        const ts = focusTabs()
         if (!ts.length) return
         const i = ts.findIndex((t) => t.id === activeRef.current)
         setActiveId(ts[(i + (e.shiftKey ? -1 : 1) + ts.length) % ts.length].id)
       })
+      else if (k === '\\' && !e.shiftKey) run(() => splitTab())
       else if (k === 'b' && !e.shiftKey) run(() => setSideHidden((h) => !h))
       else if (k === ',') run(() => setShowSettings(true))
       else if (k === '=' || k === '+') run(() => setSettings((s) => ({ ...s, fontSize: Math.min(40, s.fontSize + 1) })))
       else if (k === '-') run(() => setSettings((s) => ({ ...s, fontSize: Math.max(9, s.fontSize - 1) })))
       else if (k === '0') run(() => setSettings((s) => ({ ...s, fontSize: DEFAULT_SETTINGS.fontSize })))
       else if (/^[1-9]$/.test(k) && e.altKey === false) run(() => {
-        const ts = tabsRef.current
+        const ts = focusTabs()
         const t = k === '9' ? ts.at(-1) : ts[Number(k) - 1]
         if (t) setActiveId(t.id)
       })
@@ -933,93 +1024,107 @@ ${t('switchVault')}`} onClick={vaultMenu}>
         {sideHidden && (
           <button className="sidebar-toggle collapsed" title={t('expandSidebar') + ' (Ctrl+B)'} onClick={() => setSideHidden(false)}><ChevronsRight size={16} /></button>
         )}
-        <TabBar
-          tabs={tabs.map((t) => ({
-            id: t.id, path: t.path, kind: t.kind, mode: t.mode, dirty: t.content !== t.saved,
-            title: t.title ?? (t.kind === 'md' ? stem(t.path) : basename(t.path)),
-          }))}
-          active={activeId}
-          onSelect={setActiveId}
-          onClose={closeTab}
-          onContext={tabContext}
-          onReorder={(a, b) => setTabs((ts) => { const n = [...ts]; const [x] = n.splice(a, 1); n.splice(b, 0, x); return n })}
-          onMode={setMode}
-          onNew={newScratch}
-          onRename={(id) => {
-            const tab = tabsRef.current.find((x) => x.id === id)
-            if (tab && tab.kind !== 'history') rename({ name: basename(tab.path), path: tab.path, type: 'file' })
-          }}
-          gitRemote={!!git?.isRepo && !!git.remote}
-          gitBusy={gitBusy}
-          onPull={() => runGit('pull')}
-          onPush={() => runGit('sync')}
-        />
-        <div className="content">
-          {tabs.map((t) => (
-            <div key={t.id + ':' + t.path} className={`pane mode-${t.mode}`} style={{ display: t.id === activeId ? undefined : 'none' }}>
-              {t.kind === 'image' && <div className="image-view"><img src={fileUrl(vault.path, t.path)} alt={t.path} /></div>}
-              {t.kind === 'history' && (
-                <div className="preview-scroll"><div className="history-banner">{tr('historyReadonly')}</div>
-                  <Preview content={t.content} notePath={t.path} vaultRoot={vault.path} resolveLink={resolveLink}
-                    onOpen={(target, o) => openLink(t, target, o)} onToggleTask={() => {}} onTag={showTag} />
-                </div>
-              )}
-              {t.kind === 'md' && (
-                <>
-                  {t.mode !== 'preview' && (
-                    <FormatToolbar view={editorViews[t.id] ?? null} expanded={settings.showToolbar}
-                      onToggle={() => setSettings((s) => ({ ...s, showToolbar: !s.showToolbar }))} />
-                  )}
-                  <div className="pane-body">
-                  {/* 预览模式只隐藏编辑器、不卸载，保留撤销历史 */}
-                  <div className="editor-wrap" style={t.mode === 'preview' ? { display: 'none' } : undefined}>
-                      <Editor
-                        content={t.content}
-                        version={t.version}
-                        showLineNumbers={settings.showLineNumbers}
-                        wordWrap={settings.wordWrap}
-                        jump={t.jump}
-                        getNoteNames={getNoteNames}
-                        getTags={getTags}
-                        onChange={(text) => onEdit(t.id, text)}
-                        onPasteFiles={(fs) => pasteFiles(t, fs)}
-                        onScrollLine={t.mode === 'split' ? (line) => updateTab(t.id, { syncLine: line }) : undefined}
-                        onReady={(v) => setEditorViews((m) => ({ ...m, [t.id]: v }))}
-                        onEscape={() => updateTab(t.id, { mode: 'preview' })}
-                        onCursor={(c) => setCursors((m) => ({ ...m, [t.id]: c }))}
-                      />
-                  </div>
-                  {t.mode !== 'edit' && (
-                    <div className="preview-scroll">
-                      <Preview
-                        content={t.content}
-                        notePath={t.path}
-                        vaultRoot={vault.path}
-                        resolveLink={resolveLink}
-                        onOpen={(target, o) => openLink(t, target, o)}
-                        onToggleTask={(line, c, idx) => toggleTask(t, line, c, idx)}
-                        onTag={showTag}
-                        syncLine={t.mode === 'split' ? t.syncLine : undefined}
-                        onDblClick={t.mode === 'preview' ? (line) => updateTab(t.id, { mode: 'edit', ...(line != null && { jump: { line: line + 1, nonce: Date.now() } }) }) : undefined}
-                      />
+        <div ref={groupsRef} className={`groups ${isSplit ? 'split' : ''}`}>
+          {[0, 1].filter((p) => p === 0 || isSplit).map((p) => (
+            <Fragment key={p}>
+              {p === 1 && <div className="group-resizer" onMouseDown={startSplitResize} />}
+              <div
+                className={`group ${p === focus ? 'focused' : ''}`}
+                style={isSplit ? { flex: `${p === 0 ? splitRatio : 1 - splitRatio} 1 0` } : undefined}
+                onMouseDownCapture={() => { if (focusRef.current !== p) focusPaneAt(p) }}
+                onFocusCapture={() => { if (focusRef.current !== p) focusPaneAt(p) }}
+              >
+                <TabBar
+                  tabs={paneTabs[p].map((t) => ({
+                    id: t.id, path: t.path, kind: t.kind, mode: t.mode, dirty: t.content !== t.saved,
+                    title: t.title ?? (t.kind === 'md' ? stem(t.path) : basename(t.path)),
+                  }))}
+                  active={actives[p]}
+                  onSelect={setActiveId}
+                  onClose={closeTab}
+                  onContext={tabContext}
+                  onReorder={(a, b) => reorderIn(p, a, b)}
+                  onMode={(mode) => { const id = actives[p]; if (id) updateTab(id, { mode }) }}
+                  onNew={() => { focusPaneAt(p); newScratch() }}
+                  onRename={(id) => {
+                    const tab = tabsRef.current.find((x) => x.id === id)
+                    if (tab && tab.kind !== 'history') rename({ name: basename(tab.path), path: tab.path, type: 'file' })
+                  }}
+                  gitRemote={p === (isSplit ? 1 : 0) && !!git?.isRepo && !!git.remote}
+                  gitBusy={gitBusy}
+                  onPull={() => runGit('pull')}
+                  onPush={() => runGit('sync')}
+                />
+                <div className="content">
+                  {paneTabs[p].map((t) => (
+                    <div key={t.id + ':' + t.path} className={`pane mode-${t.mode}`} style={{ display: t.id === actives[p] ? undefined : 'none' }}>
+                      {t.kind === 'image' && <div className="image-view"><img src={fileUrl(vault.path, t.path)} alt={t.path} /></div>}
+                      {t.kind === 'history' && (
+                        <div className="preview-scroll"><div className="history-banner">{tr('historyReadonly')}</div>
+                          <Preview content={t.content} notePath={t.path} vaultRoot={vault.path} resolveLink={resolveLink}
+                            onOpen={(target, o) => openLink(t, target, o)} onToggleTask={() => {}} onTag={showTag} />
+                        </div>
+                      )}
+                      {t.kind === 'md' && (
+                        <>
+                          {t.mode !== 'preview' && (
+                            <FormatToolbar view={editorViews[t.id] ?? null} expanded={settings.showToolbar}
+                              onToggle={() => setSettings((s) => ({ ...s, showToolbar: !s.showToolbar }))} />
+                          )}
+                          <div className="pane-body">
+                          {/* 预览模式只隐藏编辑器、不卸载，保留撤销历史 */}
+                          <div className="editor-wrap" style={t.mode === 'preview' ? { display: 'none' } : undefined}>
+                              <Editor
+                                content={t.content}
+                                version={t.version}
+                                showLineNumbers={settings.showLineNumbers}
+                                wordWrap={settings.wordWrap}
+                                jump={t.jump}
+                                getNoteNames={getNoteNames}
+                                getTags={getTags}
+                                onChange={(text) => onEdit(t.id, text)}
+                                onPasteFiles={(fs) => pasteFiles(t, fs)}
+                                onScrollLine={t.mode === 'split' ? (line) => updateTab(t.id, { syncLine: line }) : undefined}
+                                onReady={(v) => setEditorViews((m) => ({ ...m, [t.id]: v }))}
+                                onEscape={() => updateTab(t.id, { mode: 'preview' })}
+                                onCursor={(c) => setCursors((m) => ({ ...m, [t.id]: c }))}
+                              />
+                          </div>
+                          {t.mode !== 'edit' && (
+                            <div className="preview-scroll">
+                              <Preview
+                                content={t.content}
+                                notePath={t.path}
+                                vaultRoot={vault.path}
+                                resolveLink={resolveLink}
+                                onOpen={(target, o) => openLink(t, target, o)}
+                                onToggleTask={(line, c, idx) => toggleTask(t, line, c, idx)}
+                                onTag={showTag}
+                                syncLine={t.mode === 'split' ? t.syncLine : undefined}
+                                onDblClick={t.mode === 'preview' ? (line) => updateTab(t.id, { mode: 'edit', ...(line != null && { jump: { line: line + 1, nonce: Date.now() } }) }) : undefined}
+                              />
+                            </div>
+                          )}
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  ))}
+                  {p === 0 && !tabs.length && (
+                    <div className="empty-main">
+                      <div className="empty-actions">
+                        <button className="link-btn" onClick={() => createNote()}>{t('newNote')} <kbd>Ctrl+N</kbd></button>
+                        <button className="link-btn" onClick={() => setShowSwitcher(true)}>{t('openFile')} <kbd>Ctrl+O</kbd></button>
+                        <button className="link-btn" onClick={() => openDaily(new Date())}>{t('todayNote')} <kbd>Ctrl+Shift+D</kbd></button>
+                        <button className="link-btn" onClick={newScratch}>{t('newScratch')} <kbd>Ctrl+Shift+N</kbd></button>
+                        <button className="link-btn" onClick={() => { setSide('search'); setSideHidden(false); setSearchNonce((n) => n + 1) }}>{t('search')} <kbd>Ctrl+Shift+F</kbd></button>
+                      </div>
                     </div>
                   )}
-                  </div>
-                </>
-              )}
-            </div>
-          ))}
-          {!tabs.length && (
-            <div className="empty-main">
-              <div className="empty-actions">
-                <button className="link-btn" onClick={() => createNote()}>{t('newNote')} <kbd>Ctrl+N</kbd></button>
-                <button className="link-btn" onClick={() => setShowSwitcher(true)}>{t('openFile')} <kbd>Ctrl+O</kbd></button>
-                <button className="link-btn" onClick={() => openDaily(new Date())}>{t('todayNote')} <kbd>Ctrl+Shift+D</kbd></button>
-                <button className="link-btn" onClick={newScratch}>{t('newScratch')} <kbd>Ctrl+Shift+N</kbd></button>
-                <button className="link-btn" onClick={() => { setSide('search'); setSideHidden(false); setSearchNonce((n) => n + 1) }}>{t('search')} <kbd>Ctrl+Shift+F</kbd></button>
+                </div>
               </div>
-            </div>
-          )}
+            </Fragment>
+          ))}
         </div>
         <footer className="statusbar">
           <button className="status-item" onClick={() => setSideHidden((h) => !h)} title={t('toggleSidebar') + ' (Ctrl+B)'}><PanelLeft size={13} /></button>

@@ -44,6 +44,19 @@ const baseTheme = EditorView.theme({
   '.cm-selectionBackground, &.cm-focused .cm-selectionBackground, ::selection': { backgroundColor: 'var(--selection) !important' },
   '.cm-gutters': { backgroundColor: 'transparent', border: 'none', color: 'var(--text-faint)', fontFamily: 'var(--font-mono)' },
   '.cm-panels': { backgroundColor: 'var(--bg-secondary)', color: 'var(--text)', borderColor: 'var(--border)' },
+  // 搜索/替换面板：默认浏览器白底 + 继承的浅色文字会看不清，统一用主题色
+  '.cm-panels .cm-textfield': {
+    backgroundColor: 'var(--bg)', color: 'var(--text)', border: '1px solid var(--border)', borderRadius: '3px',
+  },
+  '.cm-panels .cm-textfield:focus': { outline: 'none', borderColor: 'var(--accent)' },
+  '.cm-panels .cm-textfield::placeholder': { color: 'var(--text-faint)' },
+  '.cm-panels .cm-button': {
+    backgroundImage: 'none', backgroundColor: 'var(--bg-tertiary)', color: 'var(--text)',
+    border: '1px solid var(--border)', borderRadius: '3px',
+  },
+  '.cm-panels .cm-button:hover': { backgroundColor: 'var(--bg-hover)' },
+  '.cm-panels .cm-button:active': { backgroundImage: 'none', backgroundColor: 'var(--bg-hover)' },
+  '.cm-panel.cm-search [name=close]': { color: 'var(--text-muted)' },
   '.cm-searchMatch': { backgroundColor: 'var(--search-hit)' },
   '.cm-foldPlaceholder': { backgroundColor: 'var(--bg-secondary)', border: '1px solid var(--border)', color: 'var(--text-muted)' },
   '.cm-tooltip': { backgroundColor: 'var(--bg-secondary)', border: '1px solid var(--border)', color: 'var(--text)' },
